@@ -54,7 +54,12 @@ def classificar(http_status: int | None, latencia_ms: float | None,
                 erro: str | None) -> tuple[str, str]:
     """Classificação explicável a partir do resultado bruto da sondagem."""
     if erro:
-        if erro in ("timeout", "conexao_recusada", "dns"):
+        if erro == "dns":
+            # Um único coletor não resolveu o nome: pode ser o DNS do
+            # próprio coletor, não o serviço. Inconclusivo, nunca queda.
+            return ("desconhecido",
+                    "falha de DNS a partir do coletor; não confirma queda")
+        if erro in ("timeout", "conexao_recusada"):
             return "fora_do_ar", f"falha de rede ({erro})"
         return "desconhecido", f"erro não conclusivo ({erro})"
     if http_status is None:

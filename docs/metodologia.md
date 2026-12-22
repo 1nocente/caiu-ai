@@ -23,9 +23,9 @@ pública — não com contagem de reclamações.
 | --- | --- | --- |
 | operacional | HTTP 2xx/3xx em até 4 s | endpoint público respondeu |
 | degradado | HTTP 2xx/3xx acima de 4 s, ou TLS expirado | respondeu, mas mal |
-| fora_do_ar | HTTP 5xx, timeout, conexão recusada ou falha de DNS | sinal forte de indisponibilidade do endpoint |
+| fora_do_ar | HTTP 5xx, timeout ou conexão recusada | sinal forte de indisponibilidade do endpoint |
 | bloqueado | HTTP 401/403/429 | o serviço recusou a sondagem; **não é queda confirmada** |
-| desconhecido | qualquer outro resultado | inconclusivo; não vira verde nem vermelho |
+| desconhecido | falha de DNS a partir do coletor ou qualquer outro resultado | inconclusivo; DNS de um único coletor pode ser o problema, não o serviço; não vira verde nem vermelho |
 
 ## Degradação contra o próprio histórico
 

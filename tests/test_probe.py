@@ -21,7 +21,8 @@ def test_bloqueio_nunca_e_queda():
 def test_erro_servidor_e_rede_sao_fora_do_ar():
     assert classificar(503, 100, None)[0] == "fora_do_ar"
     assert classificar(None, None, "timeout")[0] == "fora_do_ar"
-    assert classificar(None, None, "dns")[0] == "fora_do_ar"
+    # DNS falhando num único coletor é inconclusivo, não queda.
+    assert classificar(None, None, "dns")[0] == "desconhecido"
 
 
 def test_inconclusivo_e_desconhecido():

@@ -33,7 +33,10 @@ sondou os 30 serviços: **23 operacionais, 6 bloqueados com HTTP 403**
 (Caixa, Banco do Brasil, Itaú, Santander, Vivo e Magazine Luiza —
 proteção anti-bot recusando a sondagem identificada) e **1 falha de
 DNS** (Globoplay, a partir do ambiente de coleta usado naquele
-momento). Nenhum bloqueio foi tratado como queda. As medições estão
+momento — monitores externos mostravam o serviço no ar, então a
+falha era do DNS do coletor). Por isso falha de DNS de um único
+coletor é classificada como `desconhecido`, nunca como queda, e
+nenhum bloqueio foi tratado como queda. As medições estão
 em `data/tratado/medicoes.jsonl` com manifesto e hash.
 
 ## Remoção de serviço
