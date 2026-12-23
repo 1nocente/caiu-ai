@@ -18,7 +18,7 @@ from caiu_ai.analise import (avaliar_degradacao, correlacao_simultanea,  # noqa:
                              disponibilidade, ranking)
 from caiu_ai.catalogo import CATEGORIAS, POR_ID, SERVICOS  # noqa: E402
 from caiu_ai.dados import carregar, ultima_por_servico  # noqa: E402
-from caiu_ai.apresentacao import (avaliar_frescor, fmt_latencia,  # noqa: E402
+from caiu_ai.apresentacao import (fmt_latencia,  # noqa: E402
                                   fmt_momento_br, fmt_percentual)
 from caiu_ai.incidentes import detectar_incidentes  # noqa: E402
 from caiu_ai.probe import sondar_todos  # noqa: E402
@@ -139,20 +139,6 @@ if usando_exemplo:
                "os números abaixo são sintéticos e rotulados, só para "
                "demonstrar o painel. Rode `python scripts/coletar.py` "
                "para a primeira coleta real.")
-elif medicoes:
-    ultima = max(m["coletado_em"] for m in medicoes)
-    frescor = avaliar_frescor(ultima)
-    texto = (f"**{frescor['rotulo']}** · última coleta "
-             f"{fmt_momento_br(ultima)} (há {frescor['idade_min']} min) · "
-             f"{len(medicoes)} medições no histórico · coleta a cada 30 min")
-    if frescor["nivel"] == "fresco":
-        st.success(texto)
-    elif frescor["nivel"] == "atrasado":
-        st.warning(texto + " — o cron do GitHub pode atrasar; o painel "
-                           "mostra a última medição real, sem inventar dado.")
-    else:
-        st.error(texto + " — verifique o workflow de coleta no GitHub.")
-
 if pagina == "Visão geral (wallboard)":
     if not usando_exemplo and os.getenv("CAIU_AI_AO_VIVO", "1") != "0":
         coluna_botao, coluna_nota = st.columns([1, 3])
