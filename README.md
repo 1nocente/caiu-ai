@@ -14,6 +14,7 @@ número tem endpoint, data, método e motivo.
 ![Infraestrutura R$ 0/mês](https://img.shields.io/badge/infraestrutura-R%24%200%2Fm%C3%AAs-3ddc97)
 ![Licença MIT](https://img.shields.io/badge/c%C3%B3digo-MIT-blue)
 
+**[Abrir o dashboard ao vivo](https://caiu-ai.streamlit.app/)** ·
 [Metodologia](docs/metodologia.md) · [Fontes e endpoints](docs/fontes.md) ·
 [Operação](docs/operacao.md) · [Decisões](docs/decisoes.md)
 
@@ -36,8 +37,8 @@ degradação é desvio do próprio histórico do serviço.
 
 | Página | O que mostra |
 | --- | --- |
-| **Visão geral (wallboard)** | Semáforo dos 30 serviços por categoria, latência e motivo de cada leitura, degradações simultâneas |
-| **Serviços** | Série de latência, disponibilidade, SLO de 99%, error budget e avaliação contra o baseline do serviço |
+| **Visão geral (wallboard)** | Busca rápida por serviço, selo de frescor da coleta, semáforo dos 30 serviços por categoria, latência e motivo de cada leitura, degradações simultâneas |
+| **Serviços** | Faixa visual das últimas medições, série de latência em horário de Brasília, disponibilidade, SLO de 99%, error budget e avaliação contra o baseline do serviço |
 | **Incidentes** | Linha do tempo de quedas confirmadas (2+ falhas seguidas), abertas e resolvidas |
 | **Ranking de confiabilidade** | Quem ficou mais tempo no ar, com latência mediana e medições inconclusivas à mostra |
 | **Metodologia e fontes** | Como cada número é calculado e qual endpoint é sondado |

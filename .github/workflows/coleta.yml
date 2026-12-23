@@ -1,11 +1,11 @@
 name: coleta
 
-# A cada 30 minutos: frequência suficiente para detectar queda sem
+# A cada 30 minutos (minutos 7 e 37, fora do pico do cron do GitHub): frequência suficiente para detectar queda sem
 # pesar nos serviços sondados nem no plano gratuito do GitHub Actions.
 # Cron do GitHub pode atrasar; isto não é SLA nem tempo real absoluto.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:

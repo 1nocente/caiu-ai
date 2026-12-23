@@ -15,6 +15,8 @@ from caiu_ai.analise import (avaliar_degradacao, correlacao_simultanea,  # noqa:
                              disponibilidade, ranking)
 from caiu_ai.catalogo import CATEGORIAS, POR_ID, SERVICOS  # noqa: E402
 from caiu_ai.dados import carregar, ultima_por_servico  # noqa: E402
+from caiu_ai.apresentacao import (avaliar_frescor, fmt_latencia,  # noqa: E402
+                                  fmt_momento_br, fmt_percentual)
 from caiu_ai.incidentes import detectar_incidentes  # noqa: E402
 
 st.set_page_config(page_title="Caiu Aí? — NOC da internet brasileira",
@@ -25,7 +27,11 @@ CSS = """
 .stApp { background: #07111f; color: #e6eef8; }
 section[data-testid="stSidebar"] { background: #0b1a2e; }
 .card { background:#0f1e33; border:1px solid #1d3350; border-radius:14px;
-        padding:14px 16px; margin-bottom:10px; }
+        padding:14px 16px; margin-bottom:10px; min-height:118px; }
+.faixa { display:flex; gap:2px; margin:8px 0; flex-wrap:wrap; }
+.bloco { width:10px; height:22px; border-radius:2px; }
+.b-op{background:#3ddc97}.b-deg{background:#ffb020}.b-fora{background:#ff4d5e}
+.b-bloq{background:#3a4a66}.b-desconhecido{background:#5a6a82}
 .kpi { font-size:2rem; font-weight:800; line-height:1.1; }
 .rotulo { color:#8fb3d9; font-size:.82rem; text-transform:uppercase;
           letter-spacing:.06em; }
@@ -55,7 +61,20 @@ def selo(status: str) -> str:
 
 
 def fmt_lat(valor) -> str:
-    return f"{valor:.0f} ms" if valor is not None and pd.notna(valor) else "—"
+    return fmt_latencia(None if valor is None or pd.isna(valor) else valor)
+
+
+def faixa_disponibilidade(serie: list[dict], limite: int = 48) -> str:
+    """Faixa visual das últimas medições (uma barrinha por coleta)."""
+    blocos = []
+    for m in serie[-limite:]:
+        classe = {"operacional": "b-op", "degradado": "b-deg",
+                  "fora_do_ar": "b-fora", "bloqueado": "b-bloq"}.get(
+                      m["status"], "b-desconhecido")
+        blocos.append(f'<span class="bloco {classe}" '
+                      f'title="{fmt_momento_br(m["coletado_em"])} · '
+                      f'{m["status"]}"></span>')
+    return '<div class="faixa">' + "".join(blocos) + "</div>"
 
 
 medicoes, usando_exemplo = carregar()
@@ -84,10 +103,17 @@ if usando_exemplo:
                "para a primeira coleta real.")
 elif medicoes:
     ultima = max(m["coletado_em"] for m in medicoes)
-    quando = datetime.fromisoformat(ultima)
-    idade_min = (datetime.now(timezone.utc) - quando).total_seconds() / 60
-    st.caption(f"Última coleta: {quando.strftime('%d/%m/%Y %H:%M')} UTC "
-               f"(há {idade_min:.0f} min) · {len(medicoes)} medições no histórico")
+    frescor = avaliar_frescor(ultima)
+    texto = (f"**{frescor['rotulo']}** · última coleta "
+             f"{fmt_momento_br(ultima)} (há {frescor['idade_min']} min) · "
+             f"{len(medicoes)} medições no histórico · coleta a cada 30 min")
+    if frescor["nivel"] == "fresco":
+        st.success(texto)
+    elif frescor["nivel"] == "atrasado":
+        st.warning(texto + " — o cron do GitHub pode atrasar; o painel "
+                           "mostra a última medição real, sem inventar dado.")
+    else:
+        st.error(texto + " — verifique o workflow de coleta no GitHub.")
 
 if pagina == "Visão geral (wallboard)":
     contagem = {s: 0 for s in SELOS}
@@ -101,6 +127,25 @@ if pagina == "Visão geral (wallboard)":
         col.markdown(f'<div class="card"><div class="rotulo">{rotulo}</div>'
                      f'<div class="kpi">{contagem.get(status, 0)}</div></div>',
                      unsafe_allow_html=True)
+    busca = st.text_input(
+        "🔎 Caiu aí? Busque um serviço",
+        placeholder="Ex.: Pix, gov.br, Netflix, Nubank…").strip().lower()
+    if busca:
+        achados = [s for s in SERVICOS
+                   if busca in s.nome.lower() or busca in s.id
+                   or busca in s.categoria.lower()
+                   or (busca == "pix" and "pix" in s.nome.lower())]
+        if not achados:
+            st.info("Nenhum serviço monitorado com esse nome ainda.")
+        for servico in achados:
+            m = ultimas.get(servico.id, {})
+            st.markdown(
+                f'<div class="card"><b>{servico.nome}</b> · {servico.categoria}<br>'
+                f'{selo(m.get("status", "desconhecido"))} '
+                f'latência {fmt_lat(m.get("latencia_ms"))}<br>'
+                f'<small>{m.get("motivo", "sem medição")} · última coleta '
+                f'{fmt_momento_br(m["coletado_em"]) if m else "—"}</small></div>',
+                unsafe_allow_html=True)
     st.markdown("### Wallboard por categoria")
     for categoria in CATEGORIAS:
         st.markdown(f"#### {categoria}")
@@ -133,12 +178,10 @@ elif pagina == "Serviços":
     serie = [m for m in medicoes if m["servico_id"] == escolhido]
     disp = disponibilidade(serie)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Disponibilidade", "—" if disp["disponibilidade"] is None
-              else f"{disp['disponibilidade']:.2%}")
-    c2.metric("SLO alvo", f"{disp['slo_alvo']:.0%}" if "slo_alvo" in disp else "99%")
+    c1.metric("Disponibilidade", fmt_percentual(disp["disponibilidade"], 2))
+    c2.metric("SLO alvo", fmt_percentual(disp.get("slo_alvo", 0.99), 0))
     c3.metric("Error budget restante",
-              "—" if disp["error_budget_restante"] is None
-              else f"{disp['error_budget_restante']:.0%}")
+              fmt_percentual(disp["error_budget_restante"], 0))
     c4.metric("Medições inconclusivas", disp["inconclusivas"])
     historico = [m["latencia_ms"] for m in serie[:-1]
                  if m.get("latencia_ms") is not None]
@@ -147,17 +190,32 @@ elif pagina == "Serviços":
         st.markdown(f"**Última leitura:** {selo(serie[-1]['status'])} "
                     f"{fmt_lat(serie[-1].get('latencia_ms'))} — "
                     f"{avaliacao['motivo']}", unsafe_allow_html=True)
+    if serie:
+        st.markdown("**Últimas medições** (verde operacional · amarelo "
+                    "degradado · vermelho fora do ar · cinza bloqueado/"
+                    "desconhecido)")
+        st.markdown(faixa_disponibilidade(serie), unsafe_allow_html=True)
+        if disp["amostras_validas"] < 48:
+            st.info("Histórico ainda curto (menos de 24 h de coletas "
+                    "válidas): disponibilidade e ranking são leitura "
+                    "inicial, não veredito.")
     if not df.empty:
         sub = df[(df.servico_id == escolhido) & df.latencia_ms.notna()].copy()
-        if not sub.empty:
-            sub["coletado_em"] = pd.to_datetime(sub["coletado_em"])
-            fig = px.line(sub, x="coletado_em", y="latencia_ms",
-                          title=f"Latência — {servico.nome}",
-                          labels={"coletado_em": "coleta",
+        if len(sub) >= 4:
+            sub["coletado_em"] = (pd.to_datetime(sub["coletado_em"], utc=True)
+                                  .dt.tz_convert("America/Sao_Paulo")
+                                  .dt.tz_localize(None))
+            fig = px.line(sub, x="coletado_em", y="latencia_ms", markers=True,
+                          title=f"Latência — {servico.nome} (horário de Brasília)",
+                          labels={"coletado_em": "coleta (Brasília)",
                                   "latencia_ms": "latência (ms)"})
             fig.update_layout(template="plotly_dark",
                               paper_bgcolor="#0f1e33", plot_bgcolor="#0f1e33")
+            fig.update_yaxes(rangemode="tozero")
             st.plotly_chart(fig, width="stretch")
+        elif not sub.empty:
+            st.caption("Gráfico de latência aparece a partir de 4 medições; "
+                       "com menos pontos ele sugeriria tendência que não existe.")
 
 elif pagina == "Incidentes":
     incidentes = detectar_incidentes(medicoes)
@@ -167,11 +225,11 @@ elif pagina == "Incidentes":
     if not incidentes:
         st.success("Nenhum incidente no histórico carregado.")
     for inc in incidentes[:50]:
-        fim = inc["fim"] or "em andamento"
+        fim = fmt_momento_br(inc["fim"]) if inc["fim"] else "em andamento"
         st.markdown(
             f'<div class="card"><b>{NOMES.get(inc["servico_id"], inc["servico_id"])}</b> '
             f'{selo("fora_do_ar" if inc["status"] == "aberto" else "operacional")}<br>'
-            f'Início: {inc["inicio"]} · Fim: {fim} · '
+            f'Início: {fmt_momento_br(inc["inicio"])} · Fim: {fim} · '
             f'{inc["medicoes_fora"]} medições fora do ar<br>'
             f'<small>{inc["motivo"]}</small></div>', unsafe_allow_html=True)
 
@@ -180,14 +238,17 @@ elif pagina == "Ranking de confiabilidade":
     st.caption("Disponibilidade exclui medições bloqueadas/desconhecidas "
                "do denominador — elas aparecem na coluna de inconclusivas.")
     linhas = ranking(medicoes, NOMES)
+    if linhas and max(l["amostras_validas"] for l in linhas) < 48:
+        st.info("Ranking inicial: ainda há menos de 24 h de coletas "
+                "válidas por serviço. Empates em 100% são desempatados "
+                "pela latência mediana; trate como leitura provisória.")
     tabela = pd.DataFrame([{
         "Serviço": l["nome"],
         "Categoria": CATS.get(l["servico_id"], ""),
-        "Disponibilidade": (None if l["disponibilidade"] is None
-                            else round(l["disponibilidade"] * 100, 2)),
-        "Latência mediana (ms)": l["latencia_mediana_ms"],
-        "Error budget restante": (None if l["error_budget_restante"] is None
-                                  else round(l["error_budget_restante"] * 100)),
+        "Disponibilidade": fmt_percentual(l["disponibilidade"], 2),
+        "Latência mediana": fmt_lat(l["latencia_mediana_ms"]),
+        "Error budget restante": fmt_percentual(l["error_budget_restante"], 0),
+        "Medições válidas": l["amostras_validas"],
         "Inconclusivas": l["inconclusivas"],
         "Medições": l["total_medicoes"],
     } for l in linhas])
