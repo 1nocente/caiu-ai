@@ -92,7 +92,10 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] label p {
 .service-head { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .service-icon { width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
   display: grid; place-items: center; background: #202c3a; border: 1px solid #344457;
-  color: #cbd9e7; font-size: 12px; font-weight: 700; }
+  color: #cbd9e7; font-size: 12px; font-weight: 700; position: relative;
+  overflow: hidden; }
+.service-logo { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; padding: 5px; background: #f4f7fb; }
 .card .nome { color: var(--texto); font-weight: 650; font-size: 13px; line-height: 1.5; }
 .card .meta { color: var(--muted); font-size: 11px; line-height: 1.6;
   overflow-wrap: anywhere; }

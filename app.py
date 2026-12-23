@@ -5,6 +5,7 @@ import sys
 from html import escape
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pandas as pd
 import plotly.express as px
@@ -52,7 +53,12 @@ def card_servico(servico, medicao: dict, *, detalhe: bool = False) -> str:
     if status not in SELOS:
         status = "desconhecido"
     nome = escape(servico.nome)
-    iniciais = escape("".join(parte[0] for parte in servico.nome.split()[:2]).upper())
+    letras = [c for c in servico.nome if c.isalnum()]
+    iniciais = escape("".join(letras[:2]).upper())
+    dominio = urlparse(servico.url).netloc
+    logo = (f'<img class="service-logo" alt="" loading="lazy" '
+            f'src="https://www.google.com/s2/favicons?domain={dominio}&sz=64" '
+            f'onerror="this.remove()">')
     motivo = escape(str(medicao.get("motivo", "sem medição")))
     extra = ""
     if detalhe:
@@ -62,7 +68,7 @@ def card_servico(servico, medicao: dict, *, detalhe: bool = False) -> str:
     return (
         f'<div class="card st-{status}">'
         f'<div class="service-head"><span class="service-icon" aria-hidden="true">'
-        f'{iniciais}</span><span class="nome">{nome}</span></div>'
+        f'{iniciais}{logo}</span><span class="nome">{nome}</span></div>'
         f'{selo(status)}'
         f'<div class="service-reading"><span class="rotulo">Latência</span>'
         f'<span class="lat">{fmt_lat(medicao.get("latencia_ms"))}</span></div>'
@@ -297,7 +303,7 @@ else:  # Metodologia e fontes
 - **Correlação:** degradações simultâneas são *hipótese* de causa
   comum, nunca conclusão; provedor de nuvem/CDN não é afirmado sem
   evidência.
-- **Limite central:** homepage responder **não** prova que o app, o
+- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Limite central:** homepage responder **não** prova que o app, o
   Pix ou uma transação funciona. É um sinal técnico público, não um
   alerta oficial nem um teste de ponta a ponta.
 """)
