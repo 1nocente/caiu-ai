@@ -79,7 +79,7 @@ def classificar(http_status: int | None, latencia_ms: float | None,
     return "desconhecido", f"HTTP {http_status} inesperado"
 
 
-def _dns_e_tls(host: str) -> tuple[float | None, int | None, str | None]:
+def _dns_e_tls(host: str, timeout_s: float = TIMEOUT_S) -> tuple[float | None, int | None, str | None]:
     """Resolve DNS (tempo) e lê validade do certificado TLS, se possível."""
     dns_ms: float | None = None
     tls_dias: int | None = None
@@ -91,7 +91,7 @@ def _dns_e_tls(host: str) -> tuple[float | None, int | None, str | None]:
         return None, None, "dns"
     try:
         ctx = ssl.create_default_context()
-        with socket.create_connection((host, 443), timeout=TIMEOUT_S) as sock:
+        with socket.create_connection((host, 443), timeout=timeout_s) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as ssock:
                 cert = ssock.getpeercert()
         fim = cert.get("notAfter")
@@ -104,10 +104,11 @@ def _dns_e_tls(host: str) -> tuple[float | None, int | None, str | None]:
     return dns_ms, tls_dias, None
 
 
-def sondar(servico: Servico, sessao: requests.Session | None = None) -> Medicao:
+def sondar(servico: Servico, sessao: requests.Session | None = None,
+           timeout_s: float = TIMEOUT_S) -> Medicao:
     agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
     host = urlparse(servico.url).hostname or ""
-    dns_ms, tls_dias, erro_dns = _dns_e_tls(host)
+    dns_ms, tls_dias, erro_dns = _dns_e_tls(host, timeout_s)
     if erro_dns:
         status, motivo = classificar(None, None, erro_dns)
         return Medicao(servico.id, agora, status, motivo, dns_ms=dns_ms,
@@ -116,7 +117,7 @@ def sondar(servico: Servico, sessao: requests.Session | None = None) -> Medicao:
     t0 = time.perf_counter()
     try:
         resp = http.get(servico.url, headers={"User-Agent": USER_AGENT},
-                        timeout=TIMEOUT_S, allow_redirects=True, stream=True)
+                        timeout=timeout_s, allow_redirects=True, stream=True)
         latencia = round((time.perf_counter() - t0) * 1000, 1)
         codigo, url_final = resp.status_code, resp.url
         resp.close()  # não baixamos o corpo: sondagem leve
@@ -140,6 +141,8 @@ def sondar(servico: Servico, sessao: requests.Session | None = None) -> Medicao:
                    tls_dias_restantes=tls_dias, url_final=url_final)
 
 
-def sondar_todos(servicos: list[Servico] | tuple[Servico, ...]) -> list[Medicao]:
-    with ThreadPoolExecutor(max_workers=MAX_CONCORRENCIA) as pool:
-        return list(pool.map(sondar, servicos))
+def sondar_todos(servicos: list[Servico] | tuple[Servico, ...],
+                 timeout_s: float = TIMEOUT_S,
+                 concorrencia: int = MAX_CONCORRENCIA) -> list[Medicao]:
+    with ThreadPoolExecutor(max_workers=concorrencia) as pool:
+        return list(pool.map(lambda s: sondar(s, timeout_s=timeout_s), servicos))

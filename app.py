@@ -1,6 +1,7 @@
 """Caiu Aí? — o NOC público da internet brasileira (dashboard Streamlit)."""
 from __future__ import annotations
 
+import os
 import sys
 from html import escape
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from caiu_ai.dados import carregar, ultima_por_servico  # noqa: E402
 from caiu_ai.apresentacao import (avaliar_frescor, fmt_latencia,  # noqa: E402
                                   fmt_momento_br, fmt_percentual)
 from caiu_ai.incidentes import detectar_incidentes  # noqa: E402
+from caiu_ai.probe import sondar_todos  # noqa: E402
 
 st.set_page_config(page_title="Caiu Aí? — NOC da internet brasileira",
                    page_icon="📡", layout="wide")
@@ -89,6 +91,17 @@ def faixa_disponibilidade(serie: list[dict], limite: int = 48) -> str:
     return '<div class="faixa">' + "".join(blocos) + "</div>"
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def verificar_ao_vivo() -> list[dict]:
+    """Sondagem ao vivo compartilhada: no máximo uma a cada 5 minutos.
+
+    Todos os visitantes veem o mesmo retrato dentro da janela, então abrir
+    o painel não vira uma rajada de requisições contra os serviços.
+    """
+    return [m.para_dict() for m in sondar_todos(
+        SERVICOS, timeout_s=6, concorrencia=10)]
+
+
 medicoes, usando_exemplo = carregar()
 ultimas = ultima_por_servico(medicoes)
 df = pd.DataFrame(medicoes)
@@ -115,7 +128,7 @@ st.sidebar.link_button("Ver projeto no GitHub ↗", "https://github.com/1nocente
 st.markdown(
     '<div class="hero"><div class="hero-top">'
     '<span class="marca">NOC público · Brasil</span>'
-    '<span class="hero-tag">Sondagens a cada 30 min</span></div>'
+    '<span class="hero-tag">Ao vivo ao abrir · histórico a cada 30 min</span></div>'
     '<h1>A internet brasileira, em um só painel.</h1>'
     '<p><span class="pergunta">O Pix caiu ou é a sua internet?</span> '
     'Acompanhe os serviços essenciais do Brasil com medições técnicas, '
@@ -141,6 +154,21 @@ elif medicoes:
         st.error(texto + " — verifique o workflow de coleta no GitHub.")
 
 if pagina == "Visão geral (wallboard)":
+    if not usando_exemplo and os.getenv("CAIU_AI_AO_VIVO", "1") != "0":
+        coluna_botao, coluna_nota = st.columns([1, 3])
+        if coluna_botao.button("↻ Verificar agora"):
+            verificar_ao_vivo.clear()
+        coluna_nota.caption(
+            "Ao abrir, o painel sonda os 30 serviços na hora. O retrato é "
+            "compartilhado por 5 minutos entre visitantes para não pesar "
+            "nos serviços; o histórico continua vindo da coleta de 30 min.")
+        with st.spinner("Sondando os 30 serviços agora…"):
+            retrato = verificar_ao_vivo()
+        if retrato:
+            ultimas = {m["servico_id"]: m for m in retrato}
+            momento = max(m["coletado_em"] for m in retrato)
+            st.success(f"**AO VIVO** · verificado {fmt_momento_br(momento)} "
+                       "(Brasília) a partir do servidor do painel")
     contagem = {s: 0 for s in SELOS}
     for m in ultimas.values():
         contagem[m["status"]] = contagem.get(m["status"], 0) + 1
@@ -168,7 +196,7 @@ if pagina == "Visão geral (wallboard)":
             st.markdown(card_servico(servico, m, detalhe=True), unsafe_allow_html=True)
     st.markdown(
         '<div class="section-heading"><h2>Serviços por categoria</h2>'
-        f'<span>{len(SERVICOS)} serviços monitorados · status da última coleta</span></div>',
+        f'<span>{len(SERVICOS)} serviços monitorados · status da verificação ao vivo</span></div>',
         unsafe_allow_html=True)
     for categoria in CATEGORIAS:
         servicos = [s for s in SERVICOS if s.categoria == categoria]
@@ -303,7 +331,7 @@ else:  # Metodologia e fontes
 - **Correlação:** degradações simultâneas são *hipótese* de causa
   comum, nunca conclusão; provedor de nuvem/CDN não é afirmado sem
   evidência.
-- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Limite central:** homepage responder **não** prova que o app, o
+- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Ao vivo ao abrir:** a Visão geral sonda os 30 serviços quando o\n  painel abre, com retrato compartilhado por 5 minutos entre\n  visitantes. É uma leitura do servidor do painel, fora do Brasil;\n  o histórico, incidentes e ranking continuam vindo da coleta\n  agendada de 30 em 30 minutos.\n- **Limite central:** homepage responder **não** prova que o app, o
   Pix ou uma transação funciona. É um sinal técnico público, não um
   alerta oficial nem um teste de ponta a ponta.
 """)

@@ -1,5 +1,9 @@
 """Smoke tests do dashboard real: navegação sem regressões de execução."""
+import os
 from pathlib import Path
+
+# Testes não sondam a internet de verdade: desligam a verificação ao vivo.
+os.environ["CAIU_AI_AO_VIVO"] = "0"
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -21,5 +25,5 @@ def test_busca_do_dashboard_sem_excecao():
     app = AppTest.from_file(str(APP)).run(timeout=30)
     app.text_input[0].set_value("Nubank").run(timeout=30)
     assert not app.exception
-    assert any("última coleta" in m.value and "Nubank" in m.value
+    assert any("Nubank" in m.value
                for m in app.markdown)
