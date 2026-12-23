@@ -24,22 +24,74 @@ st.set_page_config(page_title="Caiu Aí? — NOC da internet brasileira",
 
 CSS = """
 <style>
-.stApp { background: #07111f; color: #e6eef8; }
-section[data-testid="stSidebar"] { background: #0b1a2e; }
-.card { background:#0f1e33; border:1px solid #1d3350; border-radius:14px;
-        padding:14px 16px; margin-bottom:10px; min-height:118px; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap');
+:root { --fundo:#050d1a; --painel:#0b1a2e; --painel2:#0f233d; --borda:#1c3555;
+        --texto:#eaf2fb; --muted:#93aed0; --verde:#2ee59d; --amarelo:#ffb020;
+        --vermelho:#ff4d5e; --azul:#4da3ff; }
+.stApp { background:
+  radial-gradient(1100px 500px at 85% -10%, rgba(46,229,157,.14), transparent 60%),
+  radial-gradient(900px 480px at -10% 0%, rgba(77,163,255,.16), transparent 55%),
+  var(--fundo); color:var(--texto); font-family:'Inter',system-ui,sans-serif; }
+.block-container { max-width:1440px; padding-top:1.2rem; }
+section[data-testid="stSidebar"] { background:linear-gradient(180deg,#081426,#050d1a);
+  border-right:1px solid var(--borda); }
+section[data-testid="stSidebar"] * { font-family:'Inter',system-ui,sans-serif; }
+[data-testid="stHeader"] { background:transparent; }
+.hero { background:linear-gradient(120deg, rgba(11,26,46,.92), rgba(15,35,61,.75));
+  border:1px solid var(--borda); border-radius:22px; padding:26px 30px 22px;
+  margin-bottom:16px; box-shadow:0 18px 50px rgba(0,0,0,.35); }
+.hero .marca { font-family:'JetBrains Mono',monospace; color:var(--verde);
+  letter-spacing:.22em; font-size:.78rem; font-weight:700; }
+.hero h1 { font-size:3rem; font-weight:900; margin:.15rem 0 .3rem; letter-spacing:-.02em; }
+.hero p { color:var(--muted); font-size:1.05rem; margin:0; max-width:820px; }
+.hero .pergunta { color:var(--texto); font-weight:800; }
+.card { background:linear-gradient(160deg,var(--painel2),var(--painel));
+  border:1px solid var(--borda); border-radius:16px; padding:16px 18px;
+  margin-bottom:12px; min-height:126px; position:relative; overflow:hidden;
+  transition:transform .15s ease, border-color .15s ease; }
+.card:hover { transform:translateY(-2px); border-color:#2c4f7c; }
+.card::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px;
+  background:var(--azul); }
+.card.st-operacional::before { background:var(--verde); }
+.card.st-degradado::before { background:var(--amarelo); }
+.card.st-fora_do_ar::before { background:var(--vermelho); }
+.card.st-bloqueado::before, .card.st-desconhecido::before { background:#42597a; }
+.card .nome { font-weight:800; font-size:1.02rem; }
+.card .meta { color:var(--muted); font-size:.85rem; }
+.card .lat { font-family:'JetBrains Mono',monospace; font-weight:700; }
+.kpi-card { text-align:left; min-height:104px; }
+.kpi { font-size:2.5rem; font-weight:900; line-height:1.05; }
+.rotulo { color:var(--muted); font-size:.78rem; text-transform:uppercase;
+          letter-spacing:.09em; font-weight:700; }
+.selo { display:inline-block; padding:3px 11px; border-radius:999px;
+        font-size:.74rem; font-weight:800; letter-spacing:.04em; margin:6px 0; }
+.op { background:rgba(46,229,157,.15); color:var(--verde); }
+.deg { background:rgba(255,176,32,.15); color:var(--amarelo); }
+.fora { background:rgba(255,77,94,.16); color:var(--vermelho); }
+.bloq { background:rgba(147,174,208,.14); color:#a9c2e2; }
+.grade { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
+         gap:12px; margin-bottom:8px; }
+.grade .card { margin-bottom:0; height:100%; }
+.categoria { display:flex; align-items:baseline; gap:12px; margin:22px 0 10px; }
+.categoria h3 { margin:0; font-size:1.25rem; font-weight:800; }
+.categoria .resumo { color:var(--muted); font-size:.88rem;
+  font-family:'JetBrains Mono',monospace; }
 .faixa { display:flex; gap:2px; margin:8px 0; flex-wrap:wrap; }
 .bloco { width:10px; height:22px; border-radius:2px; }
-.b-op{background:#3ddc97}.b-deg{background:#ffb020}.b-fora{background:#ff4d5e}
+.b-op{background:#2ee59d}.b-deg{background:#ffb020}.b-fora{background:#ff4d5e}
 .b-bloq{background:#3a4a66}.b-desconhecido{background:#5a6a82}
-.kpi { font-size:2rem; font-weight:800; line-height:1.1; }
-.rotulo { color:#8fb3d9; font-size:.82rem; text-transform:uppercase;
-          letter-spacing:.06em; }
-.selo { display:inline-block; padding:2px 10px; border-radius:999px;
-        font-size:.78rem; font-weight:700; }
-.op { background:#0d3b2a; color:#3ddc97; } .deg { background:#3d2f08; color:#ffb020; }
-.fora { background:#3d1220; color:#ff4d5e; } .bloq { background:#26314a; color:#9db8dd; }
 h1,h2,h3 { color:#f2f7fd; }
+div[data-testid="stTextInput"] input { background:var(--painel);
+  border:1px solid var(--borda); border-radius:14px; color:var(--texto);
+  padding:.85rem 1rem; font-size:1.02rem; }
+div[data-testid="stTextInput"] input:focus { border-color:var(--verde);
+  box-shadow:0 0 0 3px rgba(46,229,157,.18); }
+div[data-testid="stMetric"] { background:linear-gradient(160deg,var(--painel2),var(--painel));
+  border:1px solid var(--borda); border-radius:16px; padding:14px 16px; }
+@media (max-width:640px) {
+  .hero { padding:20px; } .hero h1 { font-size:2.1rem; }
+  .grade { grid-template-columns:1fr; }
+}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -92,10 +144,13 @@ st.sidebar.caption(
     "Medição técnica de endpoints públicos. Homepage responder não "
     "prova que app, Pix ou transação funciona. Não é alerta oficial.")
 
-st.title("📡 Caiu Aí?")
-st.markdown("**O Pix caiu ou é a sua internet?** Este painel sonda, a cada "
-            "coleta, os serviços essenciais do Brasil e mostra o que a "
-            "medição técnica diz — sem depender de reclamação.")
+st.markdown(
+    '<div class="hero"><div class="marca">NOC PÚBLICO · BRASIL</div>'
+    '<h1>📡 Caiu Aí?</h1>'
+    '<p><span class="pergunta">O Pix caiu ou é a sua internet?</span> '
+    'Este painel sonda os serviços essenciais do Brasil e mostra o que a '
+    'medição técnica diz — sem depender de reclamação.</p></div>',
+    unsafe_allow_html=True)
 if usando_exemplo:
     st.warning("⚠️ **Modo exemplo:** ainda não há coleta real suficiente; "
                "os números abaixo são sintéticos e rotulados, só para "
@@ -124,7 +179,8 @@ if pagina == "Visão geral (wallboard)":
             ("operacional", "Operacionais"), ("degradado", "Degradados"),
             ("fora_do_ar", "Fora do ar"), ("bloqueado", "Bloqueados"),
             ("desconhecido", "Desconhecidos")]):
-        col.markdown(f'<div class="card"><div class="rotulo">{rotulo}</div>'
+        col.markdown(f'<div class="card kpi-card st-{status}">'
+                     f'<div class="rotulo">{rotulo}</div>'
                      f'<div class="kpi">{contagem.get(status, 0)}</div></div>',
                      unsafe_allow_html=True)
     busca = st.text_input(
@@ -140,7 +196,7 @@ if pagina == "Visão geral (wallboard)":
         for servico in achados:
             m = ultimas.get(servico.id, {})
             st.markdown(
-                f'<div class="card"><b>{servico.nome}</b> · {servico.categoria}<br>'
+                f'<div class="card st-{m.get("status", "desconhecido")}"><span class="nome">{servico.nome}</span> · {servico.categoria}<br>'
                 f'{selo(m.get("status", "desconhecido"))} '
                 f'latência {fmt_lat(m.get("latencia_ms"))}<br>'
                 f'<small>{m.get("motivo", "sem medição")} · última coleta '
@@ -148,18 +204,26 @@ if pagina == "Visão geral (wallboard)":
                 unsafe_allow_html=True)
     st.markdown("### Wallboard por categoria")
     for categoria in CATEGORIAS:
-        st.markdown(f"#### {categoria}")
         servicos = [s for s in SERVICOS if s.categoria == categoria]
-        cols = st.columns(min(4, len(servicos)))
-        for i, servico in enumerate(servicos):
+        ok = sum(1 for s in servicos
+                 if ultimas.get(s.id, {}).get("status") == "operacional")
+        st.markdown(
+            f'<div class="categoria"><h3>{categoria}</h3>'
+            f'<span class="resumo">{ok}/{len(servicos)} operacionais</span></div>',
+            unsafe_allow_html=True)
+        cards = []
+        for servico in servicos:
             m = ultimas.get(servico.id, {})
-            cols[i % len(cols)].markdown(
-                f'<div class="card"><b>{servico.nome}</b><br>'
-                f'{selo(m.get("status", "desconhecido"))}<br>'
+            status = m.get("status", "desconhecido")
+            cards.append(
+                f'<div class="card st-{status}">'
+                f'<div class="nome">{servico.nome}</div>'
+                f'{selo(status)}<br>'
                 f'<span class="rotulo">latência</span> '
-                f'{fmt_lat(m.get("latencia_ms"))}<br>'
-                f'<small>{m.get("motivo", "sem medição")}</small></div>',
-                unsafe_allow_html=True)
+                f'<span class="lat">{fmt_lat(m.get("latencia_ms"))}</span><br>'
+                f'<span class="meta">{m.get("motivo", "sem medição")}</span></div>')
+        st.markdown('<div class="grade">' + "".join(cards) + "</div>",
+                    unsafe_allow_html=True)
     grupos = correlacao_simultanea(medicoes, CATS)
     if grupos:
         st.markdown("### Degradações simultâneas (hipótese de causa comum)")
