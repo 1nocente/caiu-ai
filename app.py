@@ -168,7 +168,7 @@ if pagina == "Visão geral (wallboard)":
             ultimas = {m["servico_id"]: m for m in retrato}
             momento = max(m["coletado_em"] for m in retrato)
             st.success(f"**AO VIVO** · verificado {fmt_momento_br(momento)} "
-                       "(Brasília) a partir do servidor do painel")
+                       "a partir do servidor do painel")
     contagem = {s: 0 for s in SELOS}
     for m in ultimas.values():
         contagem[m["status"]] = contagem.get(m["status"], 0) + 1
