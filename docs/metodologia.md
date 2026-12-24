@@ -62,6 +62,13 @@ confirmação de recuperação.
   intervalos sem coleta.
 - Ranking ordena por disponibilidade e, em empate, latência mediana
   apenas de medições operacionais/degradadas.
+- A página Visualização premium lê somente o histórico registrado,
+  sem sondagem ao vivo. O gauge dela é a média simples da
+  disponibilidade dos serviços com amostras conclusivas, com 99%
+  apenas como alvo de referência; não é um SLO global nem uma janela
+  mensal ponderada pelo tempo. O heatmap agrupa por `coleta_id`
+  (janela curta de 60 segundos no histórico legado), e a latência
+  histórica exclui bloqueado/desconhecido/fora do ar.
 
 ## Correlação
 

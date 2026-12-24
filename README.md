@@ -41,6 +41,7 @@ degradação é desvio do próprio histórico do serviço.
 | **Serviços** | Faixa visual das últimas medições, série de latência em horário de Brasília, disponibilidade, SLO de 99%, error budget e avaliação contra o baseline do serviço |
 | **Incidentes** | Linha do tempo de quedas confirmadas (2+ falhas seguidas), abertas e resolvidas |
 | **Ranking de confiabilidade** | Quem ficou mais tempo no ar, com latência mediana e medições inconclusivas à mostra |
+| **Visualização premium** | Leitura visual do histórico registrado: KPIs da última coleta, disponibilidade média por amostras conclusivas, latência histórica, heatmap por lote, ranking, serviços e incidentes — sem sondagem ao vivo |
 | **Metodologia e fontes** | Como cada número é calculado e qual endpoint é sondado |
 
 ## Destaques técnicos
@@ -140,12 +141,13 @@ app, `requirements-coleta.txt` para a sondagem e
 
 ```text
 caiu-ai/
-├── app.py                      # dashboard Streamlit, 5 páginas
+├── app.py                      # dashboard Streamlit, 6 páginas
 ├── src/caiu_ai/
 │   ├── catalogo.py             # 30 serviços e endpoints (fonte única)
 │   ├── probe.py                # sondagem DNS/TLS/HTTP e classificação
 │   ├── analise.py              # baseline, SLO, ranking, correlação
 │   ├── incidentes.py           # abertura/fechamento de incidentes
+│   ├── premium.py              # visualização premium do histórico
 │   ├── armazenamento.py        # JSONL, retenção e manifesto
 │   └── dados.py                # carga real vs. exemplo rotulado
 ├── scripts/

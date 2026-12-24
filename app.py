@@ -115,7 +115,8 @@ st.sidebar.markdown(
 pagina = st.sidebar.radio(
     "Página",
     ["Visão geral (wallboard)", "Serviços", "Incidentes",
-     "Ranking de confiabilidade", "Metodologia e fontes"],
+     "Ranking de confiabilidade", "Visualização premium",
+     "Metodologia e fontes"],
     label_visibility="collapsed")
 st.sidebar.markdown("---")
 st.sidebar.markdown(
@@ -322,6 +323,14 @@ elif pagina == "Ranking de confiabilidade":
         "Medições": l["total_medicoes"],
     } for l in linhas])
     st.dataframe(tabela, width="stretch", hide_index=True)
+
+elif pagina == "Visualização premium":
+    # Import preguiçoso: a página premium é um módulo novo e opcional na
+    # navegação. Se ele tiver algum problema, as demais páginas continuam
+    # importáveis; também evita prender o carregamento inicial a esse CSS.
+    from caiu_ai.premium import render_premium
+
+    render_premium(medicoes, usando_exemplo, ultimas)
 
 else:  # Metodologia e fontes
     st.markdown("### Como cada número é produzido")

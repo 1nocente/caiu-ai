@@ -13,7 +13,8 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 
 @pytest.mark.parametrize("pagina", [
     "Visão geral (wallboard)", "Serviços", "Incidentes",
-    "Ranking de confiabilidade", "Metodologia e fontes",
+    "Ranking de confiabilidade", "Visualização premium",
+    "Metodologia e fontes",
 ])
 def test_paginas_do_dashboard_sem_excecao(pagina):
     app = AppTest.from_file(str(APP)).run(timeout=30)
