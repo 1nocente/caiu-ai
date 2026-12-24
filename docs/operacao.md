@@ -24,9 +24,9 @@ streamlit run app.py                 # dashboard local
 
 | Sinal | Leitura provável | Ação |
 | --- | --- | --- |
-| 1 serviço `fora_do_ar` 1x | ruído ou queda curta | esperar a próxima coleta; incidente só abre com 2 seguidas |
+| 1 serviço `fora_do_ar` 1x | ruído ou queda curta | esperar a próxima coleta; incidente só abre com 2 falhas conclusivas sem resposta válida entre elas |
 | Incidente aberto | endpoint indisponível de forma consistente | registrar, acompanhar recuperação; não afirmar causa interna do serviço |
-| Serviço vira `bloqueado` | proteção anti-bot mudou | manter como bloqueado; nunca contornar; avaliar remover do catálogo |
+| Serviço vira `bloqueado` | proteção anti-bot mudou, inclusive desafio com HTTP 200 | manter como bloqueado; nunca contornar; avaliar remover do catálogo |
 | Vários serviços degradados juntos | possível causa comum ou problema da própria coleta | checar se a coleta rodou fora do Brasil e se há padrão por categoria antes de concluir |
 | Coleta não commitou | sem mudança ou workflow falhou | ver aba Actions; rodar `workflow_dispatch` manual |
 | Dashboard em modo exemplo | menos de 30 medições reais | rodar uma coleta real completa |
@@ -41,6 +41,6 @@ linhas/dia, com diff legível no Git.
 ## Alertas (futuro, fora do MVP)
 
 Canal público (ex.: Telegram) só depois de o histórico provar que o
-sinal é confiável: alertar apenas incidente confirmado (2+ falhas),
+sinal é confiável: alertar apenas incidente confirmado (2+ falhas conclusivas),
 com link para a linha do tempo e o aviso de que é medição de
 endpoint público, não comunicado oficial do serviço.

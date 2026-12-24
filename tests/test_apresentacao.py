@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 from caiu_ai.apresentacao import (avaliar_frescor, fmt_latencia,
-                                  fmt_momento_br, fmt_percentual)
+                                  fmt_momento_br, fmt_percentual,
+                                  segundos_para_atualizar)
 
 AGORA = datetime(2026, 12, 22, 23, 33, tzinfo=timezone.utc)
 
@@ -20,3 +21,10 @@ def test_formatacao_pt_br():
     assert fmt_latencia(427.4) == "427 ms"
     assert fmt_latencia(None) == "—"
     assert fmt_momento_br("2026-12-22T23:33:00+00:00") == "22/12/2026 20:33 (Brasília)"
+
+
+def test_cooldown_da_atualizacao_manual():
+    assert segundos_para_atualizar(None, AGORA) == 0
+    assert segundos_para_atualizar(AGORA - timedelta(seconds=10), AGORA) == 50
+    assert segundos_para_atualizar(AGORA - timedelta(seconds=60), AGORA) == 0
+    assert segundos_para_atualizar(AGORA - timedelta(seconds=90), AGORA) == 0

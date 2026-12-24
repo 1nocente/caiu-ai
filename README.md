@@ -37,7 +37,7 @@ degradação é desvio do próprio histórico do serviço.
 
 | Página | O que mostra |
 | --- | --- |
-| **Visão geral (wallboard)** | Busca rápida por serviço, selo de frescor da coleta, semáforo dos 30 serviços por categoria, latência e motivo de cada leitura, degradações simultâneas |
+| **Visão geral (wallboard)** | Busca rápida por serviço, verificação ao vivo compartilhada, semáforo dos 30 serviços por categoria, latência e motivo de cada leitura, degradações simultâneas no histórico |
 | **Serviços** | Faixa visual das últimas medições, série de latência em horário de Brasília, disponibilidade, SLO de 99%, error budget e avaliação contra o baseline do serviço |
 | **Incidentes** | Linha do tempo de quedas confirmadas (2+ falhas seguidas), abertas e resolvidas |
 | **Ranking de confiabilidade** | Quem ficou mais tempo no ar, com latência mediana e medições inconclusivas à mostra |
@@ -45,19 +45,25 @@ degradação é desvio do próprio histórico do serviço.
 
 ## Destaques técnicos
 
-- **Bloqueado ≠ fora do ar:** HTTP 401/403/429 é proteção anti-bot
-  recusando a sondagem identificada. Vira status próprio, sai do
-  denominador da disponibilidade e nunca é contornado. Na primeira
-  coleta real (22/12/2026, 19:59 BRT), 6 dos 30 serviços bloquearam —
-  e o painel mostra isso em vez de maquiar.
-- **Degradação contra o próprio histórico:** mediana + MAD por
-  serviço (z robusto > 3,5), porque a coleta roda em nuvem fora do
-  Brasil e latência absoluta não representa o usuário brasileiro.
-- **Incidente sem ruído:** só abre após 2 medições consecutivas fora
-  do ar e fecha na primeira resposta válida.
-- **SLO e error budget:** alvo de 99%, com o orçamento de erro
-  restante por serviço — a linguagem de confiabilidade, não só
-  "está no ar / caiu".
+- **Bloqueado ≠ fora do ar:** HTTP 401/403/429 ou desafio anti-bot
+  servido com HTTP 200 é proteção recusando a sondagem identificada.
+  Vira status próprio, sai do denominador da disponibilidade e nunca
+  é contornado. Erro ambíguo de DNS, TLS, proxy ou conexão
+  interrompida a partir do coletor vira `desconhecido`, não falso
+  vermelho. Na primeira coleta real (22/12/2026, 19:59 BRT), 6 dos 30
+  serviços bloquearam — e o painel mostra isso em vez de maquiar.
+- **Degradação contra o próprio histórico:** diagnóstico por mediana
+  + MAD (z robusto > 3,5, com pisos de variação), porque a coleta roda
+  em nuvem fora do Brasil. O status gravado usa limiar absoluto de
+  4 s ou TLS expirado; o baseline não reclassifica sozinho a medição.
+- **Incidente sem ruído:** só abre após 2 medições conclusivas fora
+  do ar sem resposta válida entre elas e fecha na primeira resposta
+  válida. Bloqueado/desconhecido não abre, não fecha e não reseta a
+  sequência.
+- **SLO e error budget:** alvo de 99% sobre amostras conclusivas,
+  com o orçamento de erro restante por serviço. Ainda não é uma
+  janela mensal ponderada pelo tempo nem desconta intervalos sem
+  coleta.
 - **Correlação rotulada como hipótese:** degradações simultâneas são
   exibidas por categoria, sem afirmar provedor de nuvem/CDN sem
   evidência.

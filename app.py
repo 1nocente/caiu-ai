@@ -19,7 +19,8 @@ from caiu_ai.analise import (avaliar_degradacao, correlacao_simultanea,  # noqa:
 from caiu_ai.catalogo import CATEGORIAS, POR_ID, SERVICOS  # noqa: E402
 from caiu_ai.dados import carregar, ultima_por_servico  # noqa: E402
 from caiu_ai.apresentacao import (fmt_latencia,  # noqa: E402
-                                  fmt_momento_br, fmt_percentual)
+                                  fmt_momento_br, fmt_percentual,
+                                  segundos_para_atualizar)
 from caiu_ai.incidentes import detectar_incidentes  # noqa: E402
 from caiu_ai.probe import sondar_todos  # noqa: E402
 
@@ -99,7 +100,7 @@ def verificar_ao_vivo() -> list[dict]:
     o painel não vira uma rajada de requisições contra os serviços.
     """
     return [m.para_dict() for m in sondar_todos(
-        SERVICOS, timeout_s=6, concorrencia=10)]
+        SERVICOS, timeout_s=6, concorrencia=6)]
 
 
 medicoes, usando_exemplo = carregar()
@@ -140,19 +141,34 @@ if usando_exemplo:
                "demonstrar o painel. Rode `python scripts/coletar.py` "
                "para a primeira coleta real.")
 if pagina == "Visão geral (wallboard)":
+    fonte_status = "status da última coleta registrada"
     if not usando_exemplo and os.getenv("CAIU_AI_AO_VIVO", "1") != "0":
         coluna_botao, coluna_nota = st.columns([1, 3])
         if coluna_botao.button("↻ Verificar agora"):
-            verificar_ao_vivo.clear()
+            restante = segundos_para_atualizar(
+                st.session_state.get("ultima_atualizacao_manual"))
+            if restante:
+                st.session_state["aviso_cooldown"] = (
+                    f"Aguarde {restante}s para forçar outra verificação; "
+                    "o retrato compartilhado continua válido.")
+            else:
+                st.session_state["ultima_atualizacao_manual"] = datetime.now(
+                    timezone.utc)
+                st.session_state.pop("aviso_cooldown", None)
+                verificar_ao_vivo.clear()
         coluna_nota.caption(
-            "Ao abrir, o painel sonda os 30 serviços na hora. O retrato é "
-            "compartilhado por 5 minutos entre visitantes para não pesar "
-            "nos serviços; o histórico continua vindo da coleta de 30 min.")
+            "Ao abrir, o painel sonda os 30 serviços na hora, com "
+            "concorrência máxima de 6. O retrato é compartilhado por "
+            "5 minutos entre visitantes para não pesar nos serviços; "
+            "o histórico continua vindo da coleta de 30 min.")
+        if st.session_state.get("aviso_cooldown"):
+            st.info(st.session_state["aviso_cooldown"])
         with st.spinner("Sondando os 30 serviços agora…"):
             retrato = verificar_ao_vivo()
         if retrato:
             ultimas = {m["servico_id"]: m for m in retrato}
             momento = max(m["coletado_em"] for m in retrato)
+            fonte_status = "status da verificação ao vivo"
             st.success(f"**AO VIVO** · verificado {fmt_momento_br(momento)} "
                        "a partir do servidor do painel")
     contagem = {s: 0 for s in SELOS}
@@ -182,7 +198,7 @@ if pagina == "Visão geral (wallboard)":
             st.markdown(card_servico(servico, m, detalhe=True), unsafe_allow_html=True)
     st.markdown(
         '<div class="section-heading"><h2>Serviços por categoria</h2>'
-        f'<span>{len(SERVICOS)} serviços monitorados · status da verificação ao vivo</span></div>',
+        f'<span>{len(SERVICOS)} serviços monitorados · {fonte_status}</span></div>',
         unsafe_allow_html=True)
     for categoria in CATEGORIAS:
         servicos = [s for s in SERVICOS if s.categoria == categoria]
@@ -200,10 +216,11 @@ if pagina == "Visão geral (wallboard)":
                     unsafe_allow_html=True)
     grupos = correlacao_simultanea(medicoes, CATS)
     if grupos:
-        st.markdown("### Degradações simultâneas (hipótese de causa comum)")
+        st.markdown("### Degradações simultâneas no histórico "
+                    "(hipótese de causa comum)")
         for g in grupos[-5:]:
             nomes = ", ".join(NOMES.get(s, s) for s in g["servicos_afetados"])
-            st.markdown(f'<div class="card"><b>{g["coletado_em"]}</b> — '
+            st.markdown(f'<div class="card"><b>{fmt_momento_br(g["coletado_em"])}</b> — '
                         f'{nomes}<br><small>{g["leitura"]}</small></div>',
                         unsafe_allow_html=True)
 
@@ -222,12 +239,18 @@ elif pagina == "Serviços":
               fmt_percentual(disp["error_budget_restante"], 0))
     c4.metric("Medições inconclusivas", disp["inconclusivas"])
     historico = [m["latencia_ms"] for m in serie[:-1]
-                 if m.get("latencia_ms") is not None]
+                 if m["status"] in ("operacional", "degradado")
+                 and m.get("latencia_ms") is not None]
     if serie:
-        avaliacao = avaliar_degradacao(serie[-1].get("latencia_ms"), historico)
-        st.markdown(f"**Última leitura:** {selo(serie[-1]['status'])} "
-                    f"{fmt_lat(serie[-1].get('latencia_ms'))} — "
-                    f"{avaliacao['motivo']}", unsafe_allow_html=True)
+        ultima = serie[-1]
+        if ultima["status"] in ("operacional", "degradado"):
+            avaliacao = avaliar_degradacao(ultima.get("latencia_ms"), historico)
+            detalhe = avaliacao["motivo"]
+        else:
+            detalhe = ultima.get("motivo", "sem detalhe")
+        st.markdown(f"**Última leitura:** {selo(ultima['status'])} "
+                    f"{fmt_lat(ultima.get('latencia_ms'))} — "
+                    f"{detalhe}", unsafe_allow_html=True)
     if serie:
         st.markdown("**Últimas medições** (verde operacional · amarelo "
                     "degradado · vermelho fora do ar · cinza bloqueado/"
@@ -265,8 +288,9 @@ elif pagina == "Serviços":
 elif pagina == "Incidentes":
     incidentes = detectar_incidentes(medicoes)
     st.markdown("### Incidentes detectados")
-    st.caption("Incidente = 2+ medições consecutivas fora do ar. "
-               "Bloqueado/desconhecido não abre nem fecha incidente.")
+    st.caption("Incidente = 2 medições conclusivas fora do ar sem uma "
+               "resposta válida entre elas. Bloqueado/desconhecido não "
+               "abre, não fecha e não reseta a sequência.")
     if not incidentes:
         st.success("Nenhum incidente no histórico carregado.")
     for inc in incidentes[:50]:
@@ -306,18 +330,25 @@ else:  # Metodologia e fontes
   30 min via GitHub Actions), User-Agent identificável, timeout de
   12 s, sem login e sem baixar o corpo da página.
 - **Classificação:** operacional / degradado / fora do ar /
-  **bloqueado** (HTTP 401/403/429 — proteção anti-bot, *não* é queda
-  confirmada e nunca é contornada) / desconhecido.
-- **Degradação:** latência comparada ao próprio histórico do serviço
-  (mediana + MAD, z robusto > 3,5), além de limiar absoluto de 4 s.
-- **Incidente:** 2+ medições consecutivas fora do ar; fecha na
-  primeira resposta válida.
-- **Disponibilidade/SLO:** alvo de 99%; bloqueado/desconhecido sai do
-  denominador e é reportado à parte.
-- **Correlação:** degradações simultâneas são *hipótese* de causa
-  comum, nunca conclusão; provedor de nuvem/CDN não é afirmado sem
-  evidência.
-- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Ao vivo ao abrir:** a Visão geral sonda os 30 serviços quando o\n  painel abre, com retrato compartilhado por 5 minutos entre\n  visitantes. É uma leitura do servidor do painel, fora do Brasil;\n  o histórico, incidentes e ranking continuam vindo da coleta\n  agendada de 30 em 30 minutos.\n- **Limite central:** homepage responder **não** prova que o app, o
+  **bloqueado** (HTTP 401/403/429 ou desafio anti-bot servido com
+  HTTP 200 — *não* é queda confirmada e nunca é contornado) /
+  desconhecido. Erro ambíguo de DNS, TLS, proxy ou conexão
+  interrompida a partir do coletor também é desconhecido.
+- **Degradação:** o status gravado usa limiar absoluto de 4 s ou TLS
+  expirado. A comparação com o próprio histórico (mediana + MAD,
+  z robusto > 3,5, com pisos de variação) é diagnóstico na página
+  Serviços e não reclassifica sozinha a medição.
+- **Incidente:** 2 medições conclusivas fora do ar sem resposta
+  válida entre elas; bloqueado/desconhecido não abre, não fecha e
+  não reseta a sequência.
+- **Disponibilidade/SLO:** alvo de 99% sobre amostras conclusivas;
+  bloqueado/desconhecido sai do denominador e é reportado à parte.
+  Ainda não é uma janela mensal ponderada pelo tempo nem desconta
+  intervalos sem coleta.
+- **Correlação:** degradações no mesmo lote de coleta são *hipótese*
+  de causa comum, nunca conclusão; provedor de nuvem/CDN não é
+  afirmado sem evidência.
+- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Ao vivo ao abrir:** a Visão geral sonda os 30 serviços quando o\n  painel abre, com concorrência máxima de 6, retrato\n  compartilhado por 5 minutos entre visitantes e cooldown de\n  60 segundos no botão manual. É uma leitura do servidor do painel, fora do Brasil;\n  o histórico, incidentes e ranking continuam vindo da coleta\n  agendada de 30 em 30 minutos.\n- **Limite central:** homepage responder **não** prova que o app, o
   Pix ou uma transação funciona. É um sinal técnico público, não um
   alerta oficial nem um teste de ponta a ponta.
 """)

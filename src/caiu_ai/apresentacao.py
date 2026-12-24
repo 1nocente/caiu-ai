@@ -8,6 +8,9 @@ FUSO_BR = ZoneInfo("America/Sao_Paulo")
 # Coleta a cada 30 min; tolerância para atraso normal do cron do GitHub.
 LIMITE_FRESCO_MIN = 45
 LIMITE_ATRASADO_MIN = 90
+# O retrato ao vivo já é compartilhado por 5 min; o botão manual não
+# pode transformar cliques repetidos em rajadas contra os serviços.
+COOLDOWN_ATUALIZACAO_MANUAL_S = 60
 
 
 def fmt_percentual(valor: float | None, casas: int = 1) -> str:
@@ -46,3 +49,18 @@ def avaliar_frescor(ultima_iso: str, agora: datetime | None = None) -> dict:
     else:
         nivel, rotulo = "critico", "COLETA PARADA?"
     return {"nivel": nivel, "rotulo": rotulo, "idade_min": round(idade)}
+
+
+def segundos_para_atualizar(ultima_atualizacao: datetime | None,
+                            agora: datetime | None = None,
+                            cooldown_s: int = COOLDOWN_ATUALIZACAO_MANUAL_S) -> int:
+    """Segundos restantes do cooldown do botão manual (0 = liberado)."""
+    if ultima_atualizacao is None:
+        return 0
+    if ultima_atualizacao.tzinfo is None:
+        ultima_atualizacao = ultima_atualizacao.replace(tzinfo=timezone.utc)
+    agora = agora or datetime.now(timezone.utc)
+    if agora.tzinfo is None:
+        agora = agora.replace(tzinfo=timezone.utc)
+    restante = cooldown_s - (agora - ultima_atualizacao).total_seconds()
+    return max(0, int(restante + 0.999))

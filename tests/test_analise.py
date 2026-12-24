@@ -2,9 +2,10 @@ from caiu_ai.analise import (avaliar_degradacao, baseline,
                              correlacao_simultanea, disponibilidade, ranking)
 
 
-def med(sid, status, lat=None, quando="2026-12-22T12:00:00+00:00"):
+def med(sid, status, lat=None, quando="2026-12-22T12:00:00+00:00",
+        coleta_id=None):
     return {"servico_id": sid, "status": status, "latencia_ms": lat,
-            "coletado_em": quando, "motivo": ""}
+            "coletado_em": quando, "motivo": "", "coleta_id": coleta_id}
 
 
 def test_baseline_exige_amostra_minima():
@@ -61,3 +62,54 @@ def test_correlacao_simultanea_exige_tres_e_rotula_hipotese():
     assert len(grupos) == 1
     assert grupos[0]["por_categoria"] == {"Bancos": 2, "Streaming": 1}
     assert "hipótese" in grupos[0]["leitura"]
+
+
+def test_mad_zero_nao_gera_degradacao_por_fracao_de_ms():
+    historico = [100.0] * 10
+    assert avaliar_degradacao(100.1, historico)["degradado"] is False
+    assert avaliar_degradacao(149.0, historico)["degradado"] is False
+    resultado = avaliar_degradacao(300.0, historico)
+    assert resultado["degradado"] is True
+    assert "inf" not in resultado["motivo"]
+
+
+def test_ranking_ignora_latencia_de_bloqueio():
+    ms = [med("a", "operacional", 500)] * 9
+    ms += [med("a", "bloqueado", 10)] * 9
+    (linha,) = ranking(ms, {"a": "A"})
+    assert linha["latencia_mediana_ms"] == 500.0
+    assert linha["inconclusivas"] == 9
+
+
+def test_correlacao_legado_agrupa_mesmo_lote_em_segundos_distintos():
+    ms = [
+        med("a", "fora_do_ar", quando="2026-12-22T22:59:21+00:00"),
+        med("b", "degradado", 5000, "2026-12-22T22:59:23+00:00"),
+        med("c", "fora_do_ar", quando="2026-12-22T22:59:25+00:00"),
+        med("d", "fora_do_ar", quando="2026-12-22T23:33:37+00:00"),
+        med("e", "fora_do_ar", quando="2026-12-22T23:33:38+00:00"),
+        med("f", "degradado", 5000, "2026-12-22T23:33:39+00:00"),
+    ]
+    grupos = correlacao_simultanea(ms, {})
+    assert len(grupos) == 2
+    assert grupos[0]["servicos_afetados"] == ["a", "b", "c"]
+    assert grupos[1]["servicos_afetados"] == ["d", "e", "f"]
+
+
+def test_correlacao_usa_coleta_id_e_nao_duplica_servico():
+    ms = [
+        med("a", "fora_do_ar", quando="2026-12-24T12:00:00+00:00",
+            coleta_id="lote-1"),
+        med("a", "fora_do_ar", quando="2026-12-24T12:00:30+00:00",
+            coleta_id="lote-1"),
+        med("b", "fora_do_ar", quando="2026-12-24T12:01:30+00:00",
+            coleta_id="lote-1"),
+        med("c", "degradado", 5000, "2026-12-24T12:02:30+00:00",
+            coleta_id="lote-1"),
+        med("d", "fora_do_ar", quando="2026-12-24T12:03:00+00:00",
+            coleta_id="lote-2"),
+    ]
+    grupos = correlacao_simultanea(ms, {})
+    assert len(grupos) == 1
+    assert grupos[0]["coleta_id"] == "lote-1"
+    assert grupos[0]["servicos_afetados"] == ["a", "b", "c"]
