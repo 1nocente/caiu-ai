@@ -15,9 +15,10 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from caiu_ai.analise import (avaliar_degradacao, correlacao_simultanea,  # noqa: E402
-                             disponibilidade, ranking)
+                             disponibilidade, disponibilidade_temporal,
+                             ranking)
 from caiu_ai.catalogo import CATEGORIAS, POR_ID, SERVICOS  # noqa: E402
-from caiu_ai.dados import carregar, ultima_por_servico  # noqa: E402
+from caiu_ai.dados import carregar_com_diagnostico, ultima_por_servico  # noqa: E402
 from caiu_ai.apresentacao import (fmt_latencia,  # noqa: E402
                                   fmt_momento_br, fmt_percentual,
                                   segundos_para_atualizar)
@@ -99,11 +100,12 @@ def verificar_ao_vivo() -> list[dict]:
     Todos os visitantes veem o mesmo retrato dentro da janela, então abrir
     o painel não vira uma rajada de requisições contra os serviços.
     """
+    # Timeout ao vivo separado: 2 s para conectar + 4 s para ler.
     return [m.para_dict() for m in sondar_todos(
-        SERVICOS, timeout_s=6, concorrencia=6)]
+        SERVICOS, timeout_s=(2, 4), concorrencia=6)]
 
 
-medicoes, usando_exemplo = carregar()
+medicoes, usando_exemplo, diagnostico_carga = carregar_com_diagnostico()
 ultimas = ultima_por_servico(medicoes)
 df = pd.DataFrame(medicoes)
 
@@ -130,17 +132,20 @@ st.sidebar.link_button("Ver projeto no GitHub ↗", "https://github.com/1nocente
 st.markdown(
     '<div class="hero"><div class="hero-top">'
     '<span class="marca">NOC público · Brasil</span>'
-    '<span class="hero-tag">Ao vivo ao abrir · histórico a cada 30 min</span></div>'
+    '<span class="hero-tag">Ao vivo ao abrir · histórico da coleta agendada</span></div>'
     '<h1>A internet brasileira, em um só painel.</h1>'
     '<p><span class="pergunta">O Pix caiu ou é a sua internet?</span> '
     'Acompanhe os serviços essenciais do Brasil com medições técnicas, '
     'histórico e transparência — sem depender de reclamações.</p></div>',
     unsafe_allow_html=True)
 if usando_exemplo:
-    st.warning("⚠️ **Modo exemplo:** ainda não há coleta real suficiente; "
-               "os números abaixo são sintéticos e rotulados, só para "
-               "demonstrar o painel. Rode `python scripts/coletar.py` "
-               "para a primeira coleta real.")
+    st.warning("⚠️ **Modo exemplo:** ainda não há uma coleta real completa "
+               "e confiável dos 30 serviços num mesmo lote; os números "
+               "abaixo são sintéticos e rotulados, só para demonstrar o "
+               "painel. Rode `python scripts/coletar.py` para a primeira "
+               "coleta real completa.")
+for aviso in diagnostico_carga.get("avisos", []):
+    st.warning(f"⚠️ **Integridade dos dados:** {aviso}")
 if pagina == "Visão geral (wallboard)":
     fonte_status = "status da última coleta registrada"
     if not usando_exemplo and os.getenv("CAIU_AI_AO_VIVO", "1") != "0":
@@ -161,7 +166,8 @@ if pagina == "Visão geral (wallboard)":
             "Ao abrir, o painel sonda os 30 serviços na hora, com "
             "concorrência máxima de 6. O retrato é compartilhado por "
             "5 minutos entre visitantes para não pesar nos serviços; "
-            "o histórico continua vindo da coleta de 30 min.")
+            "o histórico continua vindo da coleta agendada, nominalmente "
+            "a cada 30 minutos e sujeita a atrasos/lacunas.")
         if st.session_state.get("aviso_cooldown"):
             st.info(st.session_state["aviso_cooldown"])
         with st.spinner("Sondando os 30 serviços agora…"):
@@ -232,13 +238,23 @@ elif pagina == "Serviços":
     st.markdown(f"### {servico.nome} · {servico.categoria}")
     st.caption(f"{servico.descricao} · endpoint sondado: `{servico.url}`")
     serie = [m for m in medicoes if m["servico_id"] == escolhido]
-    disp = disponibilidade(serie)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Disponibilidade", fmt_percentual(disp["disponibilidade"], 2))
-    c2.metric("SLO alvo", fmt_percentual(disp.get("slo_alvo", 0.99), 0))
-    c3.metric("Error budget restante",
+    disp = disponibilidade_temporal(serie)
+    disp_amostras = disponibilidade(serie)
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Disponibilidade temporal (30 dias)",
+              fmt_percentual(disp["disponibilidade"], 2))
+    c2.metric("Cobertura da janela", fmt_percentual(disp["cobertura"], 2))
+    c3.metric("SLO alvo", fmt_percentual(disp.get("slo_alvo", 0.99), 0))
+    c4.metric("Error budget temporal restante",
               fmt_percentual(disp["error_budget_restante"], 0))
-    c4.metric("Medições inconclusivas", disp["inconclusivas"])
+    c5.metric("Medições inconclusivas", disp["inconclusivas"])
+    st.caption(
+        "Leitura temporal ponderada só pelo tempo observado até a última "
+        f"coleta registrada; teto de {disp['teto_cobertura_min']:.0f} min "
+        "por medição conclusiva. Gaps e bloqueado/desconhecido são tempo "
+        f"não observado. Status: {disp['rotulo_confianca']}. "
+        "Disponibilidade secundária por amostras conclusivas: "
+        f"{fmt_percentual(disp_amostras['disponibilidade'], 2)}.")
     historico = [m["latencia_ms"] for m in serie[:-1]
                  if m["status"] in ("operacional", "degradado")
                  and m.get("latencia_ms") is not None]
@@ -257,10 +273,10 @@ elif pagina == "Serviços":
                     "degradado · vermelho fora do ar · cinza bloqueado/"
                     "desconhecido)")
         st.markdown(faixa_disponibilidade(serie), unsafe_allow_html=True)
-        if disp["amostras_validas"] < 48:
-            st.info("Histórico ainda curto (menos de 24 h de coletas "
-                    "válidas): disponibilidade e ranking são leitura "
-                    "inicial, não veredito.")
+        if disp["provisorio"]:
+            st.info("Cobertura temporal ainda insuficiente para veredito "
+                    "de SLO: o percentual descreve só o tempo observado "
+                    "e deve ser lido como provisório.")
     if not df.empty:
         sub = df[(df.servico_id == escolhido) & df.latencia_ms.notna()].copy()
         if len(sub) >= 4:
@@ -295,31 +311,49 @@ elif pagina == "Incidentes":
     if not incidentes:
         st.success("Nenhum incidente no histórico carregado.")
     for inc in incidentes[:50]:
-        fim = fmt_momento_br(inc["fim"]) if inc["fim"] else "em andamento"
+        sem_recuperacao = inc.get("sem_recuperacao_confirmada")
+        fim = (fmt_momento_br(inc["fim"]) if inc["fim"]
+               else "sem recuperação confirmada" if sem_recuperacao
+               else "em andamento")
+        estado = ("ABERTO — SEM RECUPERAÇÃO CONFIRMADA"
+                  if sem_recuperacao else inc["status"].upper())
         st.markdown(
             f'<div class="card"><b>{NOMES.get(inc["servico_id"], inc["servico_id"])}</b> '
-            f'{selo("fora_do_ar" if inc["status"] == "aberto" else "operacional")}<br>'
+            f'{selo("fora_do_ar" if inc["status"] == "aberto" else "operacional")} '
+            f'<b>{estado}</b><br>'
             f'Início: {fmt_momento_br(inc["inicio"])} · Fim: {fim} · '
-            f'{inc["medicoes_fora"]} medições fora do ar<br>'
+            f'{inc["medicoes_fora"]} medições fora do ar · '
+            f'última evidência conclusiva: '
+            f'{fmt_momento_br(inc["ultima_evidencia_conclusiva"])} · '
+            f'{inc.get("medicoes_inconclusivas_apos_abertura", 0)} '
+            f'inconclusiva(s) após a abertura<br>'
             f'<small>{inc["motivo"]}</small></div>', unsafe_allow_html=True)
 
 elif pagina == "Ranking de confiabilidade":
     st.markdown("### Quem ficou mais tempo no ar?")
-    st.caption("Disponibilidade exclui medições bloqueadas/desconhecidas "
-               "do denominador — elas aparecem na coluna de inconclusivas.")
+    st.caption("Ranking pela disponibilidade temporal de 30 dias até a "
+               "última coleta registrada, ponderada só pelo tempo "
+               "observado. Bloqueado/desconhecido e gaps reduzem a "
+               "cobertura; não viram sucesso nem queda.")
     linhas = ranking(medicoes, NOMES)
-    if linhas and max(l["amostras_validas"] for l in linhas) < 48:
-        st.info("Ranking inicial: ainda há menos de 24 h de coletas "
-                "válidas por serviço. Empates em 100% são desempatados "
-                "pela latência mediana; trate como leitura provisória.")
+    if linhas and any(l["provisorio"] for l in linhas):
+        st.info("Há serviços com cobertura temporal insuficiente: a "
+                "posição deles é provisória e não é veredito de SLO. "
+                "Empates usam cobertura e latência mediana.")
     tabela = pd.DataFrame([{
         "Serviço": l["nome"],
         "Categoria": CATS.get(l["servico_id"], ""),
-        "Disponibilidade": fmt_percentual(l["disponibilidade"], 2),
+        "Disponibilidade temporal (30 dias)": fmt_percentual(
+            l["disponibilidade"], 2),
+        "Cobertura": fmt_percentual(l["cobertura"], 2),
+        "Leitura": l["rotulo_confianca"],
+        "Disponibilidade por amostras": fmt_percentual(
+            l["disponibilidade_amostras"], 2),
         "Latência mediana": fmt_lat(l["latencia_mediana_ms"]),
-        "Error budget restante": fmt_percentual(l["error_budget_restante"], 0),
-        "Medições válidas": l["amostras_validas"],
-        "Inconclusivas": l["inconclusivas"],
+        "Error budget temporal restante": fmt_percentual(
+            l["error_budget_restante"], 0),
+        "Medições conclusivas na janela": l["amostras_validas"],
+        "Inconclusivas na janela": l["inconclusivas"],
         "Medições": l["total_medicoes"],
     } for l in linhas])
     st.dataframe(tabela, width="stretch", hide_index=True)
@@ -335,9 +369,11 @@ elif pagina == "Visualização premium":
 else:  # Metodologia e fontes
     st.markdown("### Como cada número é produzido")
     st.markdown("""
-- **Sondagem leve:** 1 requisição GET por serviço por coleta (a cada
-  30 min via GitHub Actions), User-Agent identificável, timeout de
-  12 s, sem login e sem baixar o corpo da página.
+- **Sondagem leve:** 1 requisição GET por serviço por coleta
+  agendada nominalmente a cada 30 min via GitHub Actions (pode
+  atrasar ou pular janela), User-Agent identificável, timeout HTTP
+  separado de 4 s para conectar + 8 s para ler, sem login e sem
+  baixar o corpo da página.
 - **Classificação:** operacional / degradado / fora do ar /
   **bloqueado** (HTTP 401/403/429 ou desafio anti-bot servido com
   HTTP 200 — *não* é queda confirmada e nunca é contornado) /
@@ -349,15 +385,22 @@ else:  # Metodologia e fontes
   Serviços e não reclassifica sozinha a medição.
 - **Incidente:** 2 medições conclusivas fora do ar sem resposta
   válida entre elas; bloqueado/desconhecido não abre, não fecha e
-  não reseta a sequência.
-- **Disponibilidade/SLO:** alvo de 99% sobre amostras conclusivas;
-  bloqueado/desconhecido sai do denominador e é reportado à parte.
-  Ainda não é uma janela mensal ponderada pelo tempo nem desconta
-  intervalos sem coleta.
+  não reseta a sequência. Aberto sem resposta válida posterior é
+  “sem recuperação confirmada”, nunca fechado automaticamente.
+- **Disponibilidade/SLO temporal:** janela deslizante de 30 dias até
+  a última coleta registrada, alvo de 99% do tempo observado. Cada
+  medição conclusiva cobre até a próxima medição, com teto de
+  45 minutos; gaps e bloqueado/desconhecido viram tempo não
+  observado e reduzem a cobertura. Cobertura abaixo de 80% é leitura
+  provisória, sem veredito de SLO. A disponibilidade por amostras é
+  secundária e rotulada.
+- **Integridade:** linhas JSONL inválidas são ignoradas e contadas;
+  o SHA-256 do manifesto é validado na carga e divergência é avisada,
+  sem tratar o histórico real como confiável.
 - **Correlação:** degradações no mesmo lote de coleta são *hipótese*
   de causa comum, nunca conclusão; provedor de nuvem/CDN não é
   afirmado sem evidência.
-- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Ao vivo ao abrir:** a Visão geral sonda os 30 serviços quando o\n  painel abre, com concorrência máxima de 6, retrato\n  compartilhado por 5 minutos entre visitantes e cooldown de\n  60 segundos no botão manual. É uma leitura do servidor do painel, fora do Brasil;\n  o histórico, incidentes e ranking continuam vindo da coleta\n  agendada de 30 em 30 minutos.\n- **Limite central:** homepage responder **não** prova que o app, o
+- **Logos:** os ícones ao lado dos nomes são os favicons públicos de\n  cada serviço, usados só para identificação visual. As marcas\n  pertencem aos respectivos donos; não há afiliação nem endosso.\n  Se um favicon não carregar, o card mostra as iniciais do serviço.\n- **Ao vivo ao abrir:** a Visão geral sonda os 30 serviços quando o\n  painel abre, com concorrência máxima de 6, retrato\n  compartilhado por 5 minutos entre visitantes e cooldown de\n  60 segundos no botão manual. É uma leitura do servidor do painel, fora do Brasil;\n  o histórico, incidentes e ranking continuam vindo da coleta\n  agendada, nominalmente a cada 30 minutos e sujeita a lacunas.\n- **Limite central:** homepage responder **não** prova que o app, o
   Pix ou uma transação funciona. É um sinal técnico público, não um
   alerta oficial nem um teste de ponta a ponta.
 """)

@@ -1,8 +1,13 @@
+import threading
+import time
+
+import pytest
 import requests
 
 from caiu_ai.catalogo import Servico
 from caiu_ai.probe import (_classificar_erro_conexao, _url_sem_parametros,
-                           classificar, sondar, sondar_todos)
+                           classificar, normalizar_timeout, sondar,
+                           sondar_todos)
 
 
 def test_operacional():
@@ -128,3 +133,98 @@ def test_sondar_todos_usa_um_coleta_id(monkeypatch):
     medicoes = sondar_todos(servicos, concorrencia=2)
     assert len({m.coleta_id for m in medicoes}) == 1
     assert medicoes[0].coleta_id
+
+
+def test_timeout_conexao_leitura_separado_e_validado(monkeypatch):
+    assert normalizar_timeout(12) == (4.0, 8.0)
+    assert normalizar_timeout(6) == (2.0, 4.0)
+    assert normalizar_timeout((1.5, 3.5)) == (1.5, 3.5)
+    with pytest.raises(ValueError):
+        normalizar_timeout((0, 3))
+    with pytest.raises(ValueError):
+        normalizar_timeout((1, 2, 3))
+
+    capturado = {}
+
+    class SessaoCaptura:
+        def get(self, *args, **kwargs):
+            capturado["timeout"] = kwargs["timeout"]
+            resposta = _RespostaFalsa()
+            resposta.status_code = 403
+            resposta.url = "https://exemplo.com/"
+            return resposta
+
+    def dns(host, timeout_s):
+        capturado["dns_timeout"] = timeout_s
+        return 1.0, 30, None
+
+    monkeypatch.setattr("caiu_ai.probe._dns_e_tls", dns)
+    servico = Servico("exemplo", "Exemplo", "Teste",
+                      "https://exemplo.com", "fixture")
+    medicao = sondar(servico, sessao=SessaoCaptura(), timeout_s=(2, 4))
+    assert capturado == {"dns_timeout": 2.0, "timeout": (2.0, 4.0)}
+    assert medicao.status == "bloqueado"  # HTTP 403 nunca é queda
+
+
+def test_sondar_dns_e_timeout_com_mock(monkeypatch):
+    servico = Servico("exemplo", "Exemplo", "Teste",
+                      "https://exemplo.com", "fixture")
+    monkeypatch.setattr("caiu_ai.probe._dns_e_tls",
+                        lambda host, timeout_s: (None, None, "dns"))
+    medicao = sondar(servico, sessao=_SessaoFalsa())
+    assert (medicao.status, medicao.erro) == ("desconhecido", "dns")
+
+    monkeypatch.setattr("caiu_ai.probe._dns_e_tls",
+                        lambda host, timeout_s: (1.0, 30, None))
+    medicao = sondar(
+        servico,
+        sessao=_SessaoErro(requests.exceptions.ConnectTimeout("lento")),
+        timeout_s=(2, 4))
+    assert (medicao.status, medicao.erro) == ("fora_do_ar", "timeout")
+
+
+def test_sondar_todos_sessao_por_thread_teto_e_fechamento(monkeypatch):
+    trava = threading.Lock()
+    estado = {"ativas": 0, "max_ativas": 0, "sessoes": []}
+
+    class SessaoContada:
+        def __init__(self):
+            self.thread_id = None
+            self.fechada = False
+            with trava:
+                estado["sessoes"].append(self)
+
+        def get(self, *args, **kwargs):
+            assert kwargs["timeout"] == (2.0, 4.0)
+            with trava:
+                if self.thread_id is None:
+                    self.thread_id = threading.get_ident()
+                assert self.thread_id == threading.get_ident()
+                estado["ativas"] += 1
+                estado["max_ativas"] = max(
+                    estado["max_ativas"], estado["ativas"])
+            time.sleep(0.02)
+            with trava:
+                estado["ativas"] -= 1
+            resposta = _RespostaFalsa()
+            resposta.status_code = 200
+            resposta.url = "https://exemplo.com/"
+            return resposta
+
+        def close(self):
+            self.fechada = True
+
+    servicos = [
+        Servico(f"s{i}", f"S{i}", "Teste",
+                f"https://s{i}.exemplo.com", "fixture")
+        for i in range(12)
+    ]
+    monkeypatch.setattr("caiu_ai.probe._dns_e_tls",
+                        lambda host, timeout_s: (1.0, 30, None))
+    monkeypatch.setattr("caiu_ai.probe.requests.Session", SessaoContada)
+    medicoes = sondar_todos(
+        servicos, timeout_s=(2, 4), concorrencia=99)
+    assert len(medicoes) == 12
+    assert estado["max_ativas"] <= 6
+    assert 1 <= len(estado["sessoes"]) <= 6
+    assert all(sessao.fechada for sessao in estado["sessoes"])

@@ -29,6 +29,11 @@ USER_AGENT = (
     "monitoramento publico leve, 1 requisicao por coleta)"
 )
 TIMEOUT_S = 12
+# Timeout HTTP separado: conectar e ler a resposta são esperas
+# diferentes. O padrão preserva o teto histórico aproximado de 12 s.
+TIMEOUT_CONEXAO_S = 4.0
+TIMEOUT_LEITURA_S = 8.0
+TIMEOUT_HTTP = (TIMEOUT_CONEXAO_S, TIMEOUT_LEITURA_S)
 MAX_CONCORRENCIA = 6
 # Latência absoluta acima disto já indica degradação, mesmo sem baseline.
 LIMIAR_DEGRADADO_MS = 4000
@@ -68,6 +73,28 @@ class Medicao:
         d = asdict(self)
         d.pop("extras", None)
         return d
+
+
+def normalizar_timeout(
+        timeout_s: float | tuple[float, float] = TIMEOUT_S,
+        ) -> tuple[float, float]:
+    """Normaliza timeout escalar ou (conexão, leitura).
+
+    Um escalar continua aceito por compatibilidade e é dividido na
+    proporção histórica 1:2 (12 s -> 4 s de conexão + 8 s de leitura;
+    ao vivo, 6 s -> 2 s + 4 s). Tupla é validada e usada como veio.
+    """
+    if isinstance(timeout_s, tuple):
+        if len(timeout_s) != 2:
+            raise ValueError("timeout deve ser escalar ou (conexão, leitura)")
+        conexao, leitura = (float(timeout_s[0]), float(timeout_s[1]))
+    else:
+        total = float(timeout_s)
+        conexao = total / 3
+        leitura = total - conexao
+    if conexao <= 0 or leitura <= 0:
+        raise ValueError("timeouts de conexão e leitura devem ser positivos")
+    return conexao, leitura
 
 
 def _url_sem_parametros(url: str | None) -> str | None:
@@ -244,11 +271,13 @@ def _com_tls_expirado(status: str, motivo: str,
 
 
 def sondar(servico: Servico, sessao: requests.Session | None = None,
-           timeout_s: float = TIMEOUT_S,
+           timeout_s: float | tuple[float, float] = TIMEOUT_S,
            coleta_id: str | None = None) -> Medicao:
+    timeout_http = normalizar_timeout(timeout_s)
     agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
     host = urlparse(servico.url).hostname or ""
-    dns_ms, tls_dias, erro_dns = _dns_e_tls(host, timeout_s)
+    # DNS/TLS usam o orçamento de conexão; a leitura HTTP tem o seu.
+    dns_ms, tls_dias, erro_dns = _dns_e_tls(host, timeout_http[0])
     if erro_dns:
         status, motivo = classificar(None, None, erro_dns)
         return Medicao(servico.id, agora, status, motivo, dns_ms=dns_ms,
@@ -258,7 +287,7 @@ def sondar(servico: Servico, sessao: requests.Session | None = None,
     t0 = time.perf_counter()
     try:
         resp = http.get(servico.url, headers={"User-Agent": USER_AGENT},
-                        timeout=timeout_s, allow_redirects=True, stream=True)
+                        timeout=timeout_http, allow_redirects=True, stream=True)
         latencia = round((time.perf_counter() - t0) * 1000, 1)
         codigo = resp.status_code
         url_final = _url_sem_parametros(resp.url)
@@ -305,23 +334,42 @@ def _novo_coleta_id() -> str:
 
 
 def sondar_todos(servicos: list[Servico] | tuple[Servico, ...],
-                 timeout_s: float = TIMEOUT_S,
+                 timeout_s: float | tuple[float, float] = TIMEOUT_S,
                  concorrencia: int = MAX_CONCORRENCIA,
                  coleta_id: str | None = None) -> list[Medicao]:
-    """Sonda um lote com um único ``coleta_id`` para todas as medições."""
+    """Sonda um lote com um único ``coleta_id`` para todas as medições.
+
+    Cada thread reutiliza a própria ``requests.Session`` durante o
+    lote. Sessões não são compartilhadas entre threads e são fechadas
+    ao fim. A concorrência é limitada a ``MAX_CONCORRENCIA`` mesmo se
+    o chamador pedir mais, para a política respeitosa não depender de
+    quem chama.
+    """
+    timeout_http = normalizar_timeout(timeout_s)
+    trabalhadores = max(1, min(int(concorrencia), MAX_CONCORRENCIA))
     lote = coleta_id or _novo_coleta_id()
     local = threading.local()
+    sessoes: list[requests.Session] = []
+    trava_sessoes = threading.Lock()
 
     def sessao_da_thread() -> requests.Session:
         sessao = getattr(local, "sessao", None)
         if sessao is None:
             sessao = requests.Session()
             local.sessao = sessao
+            with trava_sessoes:
+                sessoes.append(sessao)
         return sessao
 
     def sondar_um(servico: Servico) -> Medicao:
         return sondar(servico, sessao=sessao_da_thread(),
-                      timeout_s=timeout_s, coleta_id=lote)
+                      timeout_s=timeout_http, coleta_id=lote)
 
-    with ThreadPoolExecutor(max_workers=concorrencia) as pool:
-        return list(pool.map(sondar_um, servicos))
+    try:
+        with ThreadPoolExecutor(max_workers=trabalhadores) as pool:
+            return list(pool.map(sondar_um, servicos))
+    finally:
+        for sessao in sessoes:
+            fechar = getattr(sessao, "close", None)
+            if callable(fechar):
+                fechar()

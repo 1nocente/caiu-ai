@@ -3,8 +3,9 @@
 É uma leitura visual do histórico já registrado (medições versionadas ou
 exemplo sintético rotulado), não uma sondagem ao vivo. A página reutiliza
 as regras do projeto: bloqueado/desconhecido são inconclusivos, latência
-de bloqueio não representa desempenho e disponibilidade é calculada por
-amostras conclusivas, sem ponderação mensal pelo tempo.
+de bloqueio não representa desempenho e disponibilidade é temporal
+(30 dias até a última coleta registrada, ponderada pelo tempo
+observado, com cobertura explícita).
 """
 
 from __future__ import annotations
@@ -20,7 +21,11 @@ from zoneinfo import ZoneInfo
 import plotly.graph_objects as go
 import streamlit as st
 
-from caiu_ai.analise import disponibilidade, ranking
+from caiu_ai.analise import (
+    disponibilidade_temporal,
+    disponibilidade_temporal_agregada,
+    ranking,
+)
 from caiu_ai.apresentacao import fmt_latencia, fmt_momento_br, fmt_percentual
 from caiu_ai.catalogo import CATEGORIAS, SERVICOS
 from caiu_ai.dados import ultima_por_servico
@@ -244,22 +249,21 @@ def agrupar_por_servico(medicoes: list[dict]) -> dict[str, list[dict]]:
     return dict(agrupadas)
 
 
+def resumo_temporal(por_servico: dict[str, list[dict]]) -> dict:
+    """Resumo temporal agregado; cada segundo observado pesa igual."""
+    return disponibilidade_temporal_agregada(por_servico)
+
+
 def disponibilidade_media(
     por_servico: dict[str, list[dict]],
 ) -> tuple[float | None, int]:
-    """Média simples entre serviços com amostras conclusivas.
+    """Compatibilidade de nome: agregada temporal, não média simples.
 
-    Não é um SLO global: cada serviço pesa igual, independentemente do
-    número de amostras, e lacunas de coleta não entram no cálculo.
+    Retorna (disponibilidade temporal agregada, serviços com tempo
+    conclusivo observado).
     """
-    valores = []
-    for medicoes in por_servico.values():
-        valor = disponibilidade(medicoes)["disponibilidade"]
-        if valor is not None:
-            valores.append(valor)
-    if not valores:
-        return None, 0
-    return sum(valores) / len(valores), len(valores)
+    resumo = resumo_temporal(por_servico)
+    return resumo["disponibilidade"], resumo["servicos_com_tempo_observado"]
 
 
 def dados_latencia_por_hora(medicoes: list[dict]) -> list[dict]:
@@ -394,15 +398,25 @@ def _layout(fig: go.Figure, altura: int) -> go.Figure:
     return fig
 
 
-def figura_disponibilidade_media(valor: float | None) -> go.Figure:
-    """Gauge honesto da média simples; 99% é só alvo de referência."""
+def figura_disponibilidade_media(
+    valor: float | None, cobertura: float | None = None,
+    provisorio: bool = False,
+) -> go.Figure:
+    """Gauge temporal agregado; 99% é alvo, cobertura vem no título."""
     fig = go.Figure(
         go.Indicator(
             mode="gauge+number" if valor is not None else "gauge",
             value=0 if valor is None else valor * 100,
             number={"suffix": "%", "font": {"size": 34, "color": "#e8eef7"}},
             title={
-                "text": "Disponibilidade média por amostras conclusivas",
+                "text": (
+                    "Disponibilidade temporal agregada (30 dias)"
+                    + (" — provisória" if provisorio else "")
+                    + (
+                        f" · cobertura {cobertura * 100:.1f}%".replace(".", ",")
+                        if cobertura is not None else ""
+                    )
+                ),
                 "font": {"size": 14, "color": "#9db0c9"},
             },
             gauge={
@@ -422,7 +436,7 @@ def figura_disponibilidade_media(valor: float | None) -> go.Figure:
     )
     if valor is None:
         fig.add_annotation(
-            text="sem amostras conclusivas",
+            text="sem tempo conclusivo observado",
             x=0.5,
             y=0.42,
             showarrow=False,
@@ -580,7 +594,8 @@ def _kpi_html(rotulo: str, valor: object, sub: str, cor: str) -> str:
 
 
 def kpis_html(
-    ultimas: dict[str, dict], media: float | None, servicos_com_dados: int
+    ultimas: dict[str, dict], media: float | None, servicos_com_dados: int,
+    cobertura: float | None = None, provisorio: bool = False,
 ) -> str:
     contagem = {status: 0 for status in STATUS_VALIDOS}
     for medicao in ultimas.values():
@@ -621,9 +636,13 @@ def kpis_html(
             CORES_STATUS["desconhecido"],
         ),
         _kpi_html(
-            "Disponibilidade média",
+            "Disponibilidade temporal",
             media_texto,
-            f"média simples de {servicos_com_dados} serviço(s) com amostras conclusivas",
+            (
+                f"30 dias · {servicos_com_dados} serviço(s) com tempo observado"
+                f" · cobertura {fmt_percentual(cobertura)}"
+                + (" · provisória" if provisorio else "")
+            ),
             "#00d4ff",
         ),
     ]
@@ -659,13 +678,16 @@ def ranking_html(linhas: list[dict], limite: int = 12) -> str:
             '<div class="premium-servico-info">'
             f'<div class="premium-servico-nome">{medalha} {escape(str(linha.get("nome", linha.get("servico_id", ""))))}</div>'
             f'<div class="premium-meta">{escape(CATEGORIAS_POR_SERVICO.get(linha.get("servico_id"), ""))} · '
+            f'temporal 30 dias · cobertura {escape(fmt_percentual(linha.get("cobertura")))} · '
+            f'{escape(str(linha.get("rotulo_confianca", "leitura temporal")))} · '
+            f'amostras {escape(fmt_percentual(linha.get("disponibilidade_amostras"), 2))} · '
             f'latência mediana {escape(fmt_latencia(linha.get("latencia_mediana_ms")))} · '
-            f'{linha.get("amostras_validas", 0)} amostra(s) conclusiva(s) · '
+            f'{linha.get("amostras_validas", 0)} conclusiva(s) na janela · '
             f'{linha.get("inconclusivas", 0)} inconclusiva(s)</div>'
             "</div>"
             '<div class="premium-servico-leitura">'
             f'<span class="premium-badge premium-status-{classe}">{escape(disp_texto)}</span>'
-            f'<span>error budget: {escape(budget_texto)}</span>'
+            f'<span>error budget temporal: {escape(budget_texto)}</span>'
             "</div></div>"
         )
     return "".join(cards)
@@ -683,19 +705,29 @@ def incidentes_html(medicoes: list[dict], limite: int = 12) -> str:
     itens = []
     for incidente in incidentes[:limite]:
         aberto = incidente.get("status") == "aberto"
+        sem_recuperacao = bool(
+            aberto and incidente.get("sem_recuperacao_confirmada"))
         fim = (
             fmt_momento_br(incidente["fim"])
             if incidente.get("fim")
-            else "sem recuperação confirmada"
+            else "sem recuperação confirmada" if sem_recuperacao
+            else "em andamento"
         )
+        estado = (
+            "ABERTO — SEM RECUPERAÇÃO CONFIRMADA" if sem_recuperacao
+            else "ABERTO" if aberto else "RESOLVIDO")
         itens.append(
             '<div class="premium-incidente">'
             '<div class="premium-incidente-topo">'
             f'<strong>{escape(NOMES.get(incidente["servico_id"], incidente["servico_id"]))}</strong>'
             f'<span class="premium-badge premium-status-{"fora_do_ar" if aberto else "operacional"}">'
-            f'{"ABERTO" if aberto else "RESOLVIDO"}</span></div>'
+            f'{escape(estado)}</span></div>'
             f'<div class="premium-meta">Início: {escape(fmt_momento_br(incidente["inicio"]))} · '
-            f'Fim: {escape(fim)} · {incidente.get("medicoes_fora", 0)} medição(ões) fora do ar</div>'
+            f'Fim: {escape(fim)} · {incidente.get("medicoes_fora", 0)} medição(ões) fora do ar · '
+            f'última evidência conclusiva: '
+            f'{escape(fmt_momento_br(incidente.get("ultima_evidencia_conclusiva")))} · '
+            f'{incidente.get("medicoes_inconclusivas_apos_abertura", 0)} '
+            f'inconclusiva(s) após a abertura</div>'
             f'<div class="premium-meta">{escape(str(incidente.get("motivo", "")))}</div>'
             "</div>"
         )
@@ -712,10 +744,12 @@ def render_premium(
     ultimas = ultimas if ultimas is not None else ultima_por_servico(medicoes)
     por_servico = agrupar_por_servico(medicoes)
     disp_por_servico = {
-        servico.id: disponibilidade(por_servico.get(servico.id, []))
+        servico.id: disponibilidade_temporal(por_servico.get(servico.id, []))
         for servico in SERVICOS
     }
-    media, servicos_com_dados = disponibilidade_media(por_servico)
+    resumo = resumo_temporal(por_servico)
+    media = resumo["disponibilidade"]
+    servicos_com_dados = resumo["servicos_com_tempo_observado"]
     ultimo_carimbo = max((m["coletado_em"] for m in medicoes), default=None)
     fonte = (
         "exemplo sintético rotulado"
@@ -731,7 +765,7 @@ def render_premium(
         '<section class="premium-hero">'
         '<h2 class="premium-titulo">Visualização premium</h2>'
         '<p class="premium-subtitulo">Leitura visual do histórico registrado: '
-        "status, latência, disponibilidade por amostras, ranking e incidentes. "
+        "status, latência, disponibilidade temporal de 30 dias, ranking e incidentes. "
         "Esta página não faz sondagem ao vivo; a verificação ao vivo fica na "
         "Visão geral.</p>"
         '<div class="premium-fonte">'
@@ -743,7 +777,10 @@ def render_premium(
     )
     st.markdown(
         '<div class="premium-pagina">'
-        + kpis_html(ultimas, media, servicos_com_dados)
+        + kpis_html(
+            ultimas, media, servicos_com_dados,
+            cobertura=resumo["cobertura"],
+            provisorio=resumo["provisorio"])
         + "</div>",
         unsafe_allow_html=True,
     )
@@ -753,15 +790,22 @@ def render_premium(
         st.markdown(
             '<div class="premium-pagina"><div class="premium-card">'
             '<div class="premium-card-titulo"><span class="premium-pulso"></span>'
-            "Disponibilidade média · referência de 99%</div>"
-            '<p class="premium-nota">Média simples entre serviços com amostras '
-            "conclusivas. Não é um SLO global nem janela mensal ponderada "
-            "pelo tempo, e não desconta intervalos sem coleta.</p>"
+            "Disponibilidade temporal agregada · SLO de referência de 99%</div>"
+            '<p class="premium-nota">Janela deslizante de 30 dias até a '
+            "última coleta registrada. Cada segundo conclusivo observado "
+            "pesa igual; não é média simples de percentuais. Gaps e "
+            "bloqueado/desconhecido viram tempo não observado e reduzem a "
+            "cobertura"
+            + (" — cobertura atual insuficiente, leitura provisória."
+               if resumo["provisorio"] else ".")
+            + "</p>"
             "</div></div>",
             unsafe_allow_html=True,
         )
         st.plotly_chart(
-            figura_disponibilidade_media(media),
+            figura_disponibilidade_media(
+                media, cobertura=resumo["cobertura"],
+                provisorio=resumo["provisorio"]),
             width="stretch",
             key="premium-gauge-disponibilidade",
         )
@@ -817,10 +861,10 @@ def render_premium(
     st.markdown(
         '<div class="premium-pagina"><div class="premium-secao">'
         "Ranking de confiabilidade</div>"
-        '<p class="premium-nota">Disponibilidade por amostras conclusivas; '
-        "bloqueado/desconhecido sai do denominador e aparece como "
-        "inconclusivo. Sem amostras conclusivas, o valor é “sem dados”, "
-        "não zero.</p></div>",
+        '<p class="premium-nota">Disponibilidade temporal de 30 dias '
+        "ponderada pelo tempo observado; bloqueado/desconhecido e gaps "
+        "reduzem cobertura, não viram sucesso nem queda. Sem tempo "
+        "conclusivo observado, o valor é sem dados, não zero.</p></div>",
         unsafe_allow_html=True,
     )
     st.markdown(
@@ -854,8 +898,11 @@ def render_premium(
     cards = []
     for servico in servicos:
         medicao = ultimas.get(servico.id, {})
-        disp = disp_por_servico[servico.id]["disponibilidade"]
+        disp_info = disp_por_servico[servico.id]
+        disp = disp_info["disponibilidade"]
         disp_texto = fmt_percentual(disp, 2) if disp is not None else "sem dados"
+        cobertura_texto = fmt_percentual(disp_info["cobertura"])
+        provisorio_texto = " · provisória" if disp_info["provisorio"] else ""
         momento = (
             fmt_momento_br(medicao["coletado_em"])
             if medicao.get("coletado_em")
@@ -873,7 +920,8 @@ def render_premium(
             '<div class="premium-servico-leitura">'
             + _badge_html(medicao.get("status"))
             + f'<span>latência {escape(fmt_latencia(medicao.get("latencia_ms")))}</span>'
-            + f'<span>disponibilidade {escape(disp_texto)}</span>'
+            + f'<span>disponibilidade temporal 30 dias {escape(disp_texto)} '
+            + f'· cobertura {escape(cobertura_texto)}{escape(provisorio_texto)}</span>'
             + f'<span>{escape(momento)}</span>'
             + "</div></div>"
         )

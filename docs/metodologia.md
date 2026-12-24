@@ -8,14 +8,18 @@ pública — não com contagem de reclamações.
 
 ## Sondagem
 
-- 1 requisição GET por serviço por coleta, a cada 30 minutos
-  (GitHub Actions), User-Agent identificável
+- 1 requisição GET por serviço por coleta agendada nominalmente a
+  cada 30 minutos (GitHub Actions pode atrasar ou pular janela),
+  User-Agent identificável
   (`CaiuAi-NOC/0.1 (+https://github.com/1nocente/caiu-ai; ...)`),
-  timeout de 12 s, concorrência máxima de 6, corpo da página não é
-  baixado. Cada lote recebe um `coleta_id` comum.
-- A verificação ao vivo do painel usa a mesma concorrência máxima,
-  retrato compartilhado por 5 minutos e cooldown de 60 segundos no
-  botão manual.
+  timeout HTTP separado de 4 s para conectar + 8 s para ler,
+  concorrência máxima de 6, corpo da página não é baixado. Cada lote
+  recebe um `coleta_id` comum; cada thread reutiliza a própria
+  `requests.Session` durante o lote.
+- A verificação ao vivo do painel usa timeout de 2 s para conectar +
+  4 s para ler, a mesma concorrência máxima de 6, retrato
+  compartilhado por 5 minutos e cooldown de 60 segundos no botão
+  manual.
 - Mede: tempo de DNS, validade do certificado TLS (quando legível),
   status HTTP e latência total até a resposta. A URL final é gravada
   sem query/fragmento, para não versionar parâmetros de rastreio.
@@ -48,27 +52,49 @@ serviço sem uma resposta válida entre elas (uma falha isolada pode
 ser ruído da própria coleta) e fecha na primeira medição
 `operacional`/`degradado`. `bloqueado` e `desconhecido` não abrem,
 não fecham e não resetam a sequência; se só houver medições
-inconclusivas depois da abertura, o incidente permanece sem
-confirmação de recuperação.
+inconclusivas depois da abertura, ou a última evidência conclusiva
+ficar velha, o incidente permanece aberto como **sem recuperação
+confirmada**. Ele nunca é fechado automaticamente sem uma resposta
+válida; a interface mostra última evidência conclusiva e quantas
+inconclusivas vieram depois da abertura.
 
 ## Disponibilidade, SLO e ranking
 
-- Disponibilidade = medições no ar (operacional + degradado) /
-  medições conclusivas. Bloqueado/desconhecido sai do denominador e
-  é reportado como inconclusiva.
-- SLO alvo de 99% sobre amostras conclusivas; error budget restante
-  mostra quanto do orçamento de erro ainda não foi consumido. Ainda
-  não é uma janela mensal ponderada pelo tempo nem desconta
-  intervalos sem coleta.
-- Ranking ordena por disponibilidade e, em empate, latência mediana
-  apenas de medições operacionais/degradadas.
+- **Disponibilidade temporal (principal):** janela deslizante de
+  30 dias terminando na última coleta registrada (ou num instante
+  explícito em testes/análises). Operacional/degradado é tempo no
+  ar; fora_do_ar é tempo fora. Cada medição conclusiva cobre do seu
+  instante até a próxima medição do serviço, com teto de 45 minutos.
+  Depois do teto, o intervalo é tempo não observado.
+- Bloqueado/desconhecido não é sucesso nem queda: encerra a cobertura
+  da medição conclusiva anterior e entra como tempo inconclusivo/não
+  observado. Gaps de coleta também são não observados.
+- **Cobertura** = tempo conclusivo observado / duração da janela.
+  A disponibilidade usa só o tempo observado no denominador; o SLO
+  alvo é 99% desse tempo e o error budget temporal é calculado sobre
+  ele. Cobertura abaixo de 80% é **provisória** e não recebe veredito
+  de dentro/fora do SLO.
+- **Disponibilidade por amostras (secundária):** medições no ar /
+  medições conclusivas, sempre rotulada como por amostras.
+- Ranking ordena por disponibilidade temporal, cobertura e latência
+  mediana apenas de medições operacionais/degradadas.
 - A página Visualização premium lê somente o histórico registrado,
-  sem sondagem ao vivo. O gauge dela é a média simples da
-  disponibilidade dos serviços com amostras conclusivas, com 99%
-  apenas como alvo de referência; não é um SLO global nem uma janela
-  mensal ponderada pelo tempo. O heatmap agrupa por `coleta_id`
-  (janela curta de 60 segundos no histórico legado), e a latência
-  histórica exclui bloqueado/desconhecido/fora do ar.
+  sem sondagem ao vivo. O gauge dela agrega o tempo observado de
+  todos os serviços (cada segundo pesa igual; não é média simples de
+  percentuais), mostra cobertura e marca leitura provisória quando
+  aplicável. O heatmap agrupa por `coleta_id` (janela curta de 60
+  segundos no histórico legado), e a latência histórica exclui
+  bloqueado/desconhecido/fora do ar.
+
+## Integridade e modo exemplo
+
+- O modo exemplo só sai quando há uma coleta real completa dos 30
+  serviços num mesmo `coleta_id` (ou janela legada curta de 60 s).
+  Trinta linhas espalhadas não bastam.
+- Na carga, o SHA-256 e a contagem do manifesto são validados.
+  Divergência gera aviso e o histórico real não é tratado como
+  confiável naquela carga. Linha JSONL inválida é ignorada, contada
+  e reportada, sem derrubar o painel inteiro.
 
 ## Correlação
 
@@ -85,5 +111,6 @@ evidência verificável.
 - A coleta roda em nuvem fora do Brasil (GitHub Actions); latência
   absoluta não representa a experiência de um usuário brasileiro —
   por isso a degradação é relativa ao histórico do próprio serviço.
-- Cron de 30 min não é tempo real absoluto e pode atrasar.
+- Cron nominal de 30 min não é tempo real absoluto; pode atrasar
+  ou pular janela, e esses gaps reduzem a cobertura temporal.
 - Não é alerta oficial de nenhum serviço monitorado.

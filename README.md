@@ -2,7 +2,8 @@
 
 ### O Pix caiu ou é a sua internet?
 
-Observatório público que sonda, a cada 30 minutos, os serviços
+Observatório público que sonda, em coleta agendada nominalmente
+a cada 30 minutos, os serviços
 essenciais do Brasil — governo, bancos, operadoras, streaming,
 e-commerce e comunicação — e mostra o que a **medição técnica** diz:
 status, latência, disponibilidade, incidentes e ranking de
@@ -38,10 +39,10 @@ degradação é desvio do próprio histórico do serviço.
 | Página | O que mostra |
 | --- | --- |
 | **Visão geral (wallboard)** | Busca rápida por serviço, verificação ao vivo compartilhada, semáforo dos 30 serviços por categoria, latência e motivo de cada leitura, degradações simultâneas no histórico |
-| **Serviços** | Faixa visual das últimas medições, série de latência em horário de Brasília, disponibilidade, SLO de 99%, error budget e avaliação contra o baseline do serviço |
-| **Incidentes** | Linha do tempo de quedas confirmadas (2+ falhas seguidas), abertas e resolvidas |
-| **Ranking de confiabilidade** | Quem ficou mais tempo no ar, com latência mediana e medições inconclusivas à mostra |
-| **Visualização premium** | Leitura visual do histórico registrado: KPIs da última coleta, disponibilidade média por amostras conclusivas, latência histórica, heatmap por lote, ranking, serviços e incidentes — sem sondagem ao vivo |
+| **Serviços** | Faixa visual das últimas medições, série de latência em horário de Brasília, disponibilidade temporal de 30 dias, cobertura, SLO de 99%, error budget temporal e avaliação contra o baseline do serviço |
+| **Incidentes** | Linha do tempo de quedas confirmadas (2+ falhas conclusivas sem resposta válida entre elas), abertas, sem recuperação confirmada e resolvidas |
+| **Ranking de confiabilidade** | Disponibilidade temporal de 30 dias e cobertura, com disponibilidade por amostras secundária, latência mediana e inconclusivas à mostra |
+| **Visualização premium** | Leitura visual do histórico registrado: KPIs da última coleta, disponibilidade temporal agregada de 30 dias com cobertura, latência histórica, heatmap por lote, ranking, serviços e incidentes — sem sondagem ao vivo |
 | **Metodologia e fontes** | Como cada número é calculado e qual endpoint é sondado |
 
 ## Destaques técnicos
@@ -60,17 +61,24 @@ degradação é desvio do próprio histórico do serviço.
 - **Incidente sem ruído:** só abre após 2 medições conclusivas fora
   do ar sem resposta válida entre elas e fecha na primeira resposta
   válida. Bloqueado/desconhecido não abre, não fecha e não reseta a
-  sequência.
-- **SLO e error budget:** alvo de 99% sobre amostras conclusivas,
-  com o orçamento de erro restante por serviço. Ainda não é uma
-  janela mensal ponderada pelo tempo nem desconta intervalos sem
-  coleta.
+  sequência; aberto sem resposta válida posterior é exibido como
+  sem recuperação confirmada, sem fechamento automático.
+- **SLO temporal e error budget:** janela deslizante de 30 dias até
+  a última coleta registrada, alvo de 99% do tempo conclusivo
+  observado. Cada medição conclusiva cobre até a próxima, com teto
+  de 45 minutos; gaps e bloqueado/desconhecido viram tempo não
+  observado e reduzem a cobertura. Cobertura abaixo de 80% é leitura
+  provisória, sem veredito de SLO. Disponibilidade por amostras é
+  métrica secundária rotulada.
 - **Correlação rotulada como hipótese:** degradações simultâneas são
   exibidas por categoria, sem afirmar provedor de nuvem/CDN sem
   evidência.
 - **Dado auditável:** medições em JSONL versionado com retenção de
-  90 dias, teto de linhas e manifesto com SHA-256. Exemplo sintético
-  fica em pasta separada, rotulado, e nunca se mistura ao dado real.
+  90 dias, teto de linhas e manifesto com SHA-256 validado na carga.
+  Linha corrompida é ignorada e contada com aviso; divergência do
+  manifesto não é tratada silenciosamente como dado confiável.
+  Exemplo sintético fica em pasta separada, rotulado, e só sai de cena
+  após uma coleta real completa dos 30 serviços num mesmo lote.
 
 ## Stack
 
@@ -87,7 +95,7 @@ degradação é desvio do próprio histórico do serviço.
 | **Análise** | Python (biblioteca padrão) | Baseline mediana/MAD, incidentes, disponibilidade, SLO, ranking e correlação |
 | **Dados** | JSONL versionado + manifesto SHA-256 | Histórico auditável no Git, com retenção de 90 dias |
 | **Visualização** | Streamlit, Plotly, pandas | Wallboard público em pt-BR, tema escuro de NOC |
-| **Automação** | GitHub Actions | Coleta a cada 30 min e testes em push/PR para `main` |
+| **Automação** | GitHub Actions | Coleta agendada nominalmente a cada 30 min (pode atrasar/pular) e testes em push/PR para `main` |
 | **Qualidade** | pytest | Classificação, baseline, incidentes, SLO, retenção, catálogo e carga do dashboard |
 | **Publicação** | Streamlit Community Cloud | Dashboard público sem custo de infraestrutura |
 
@@ -96,7 +104,7 @@ degradação é desvio do próprio histórico do serviço.
 ```mermaid
 flowchart LR
     A[30 endpoints públicos<br/>governo · bancos · operadoras<br/>streaming · e-commerce · comunicação]
-    --> B[GitHub Actions<br/>coleta a cada 30 min]
+    --> B[GitHub Actions<br/>coleta agendada ~30 min]
     B --> C[Sondagem leve<br/>DNS · TLS · HTTP · latência]
     C --> D[Classificação explicável<br/>operacional · degradado · fora<br/>bloqueado · desconhecido]
     D --> E[JSONL versionado<br/>retenção 90 dias + manifesto]
@@ -170,7 +178,7 @@ caiu-ai/
 - **Quem bloqueia aparece como bloqueado.** Bancos e operadoras com
   proteção anti-bot podem ficar inconclusivos por longos períodos —
   isso é mostrado, não escondido, e nunca contornado.
-- **Cron de 30 min pode atrasar** e o dashboard gratuito pode
+- **Cron nominal de 30 min pode atrasar ou pular janela** e o dashboard gratuito pode
   hibernar. Não é tempo real absoluto nem SLA.
 - **Correlação é hipótese.** Simultaneidade não prova causa comum.
 

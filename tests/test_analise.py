@@ -1,5 +1,9 @@
+from datetime import datetime, timezone
+
 from caiu_ai.analise import (avaliar_degradacao, baseline,
-                             correlacao_simultanea, disponibilidade, ranking)
+                             correlacao_simultanea, disponibilidade,
+                             disponibilidade_temporal,
+                             disponibilidade_temporal_agregada, ranking)
 
 
 def med(sid, status, lat=None, quando="2026-12-22T12:00:00+00:00",
@@ -43,10 +47,11 @@ def test_disponibilidade_sem_amostra_valida():
 
 
 def test_ranking_ordena_por_disponibilidade_e_latencia():
-    ms = ([med("rapido", "operacional", 100)] * 10
-          + [med("lento", "operacional", 900)] * 10
-          + [med("instavel", "operacional", 100)] * 5
-          + [med("instavel", "fora_do_ar")] * 5)
+    horarios = [f"2026-12-22T{hora:02d}:00:00+00:00" for hora in range(10)]
+    ms = ([med("rapido", "operacional", 100, h) for h in horarios]
+          + [med("lento", "operacional", 900, h) for h in horarios]
+          + [med("instavel", "operacional", 100, h) for h in horarios[:5]]
+          + [med("instavel", "fora_do_ar", quando=h) for h in horarios[5:]])
     ordem = [l["servico_id"] for l in ranking(
         ms, {"rapido": "Rápido", "lento": "Lento", "instavel": "Instável"})]
     assert ordem == ["rapido", "lento", "instavel"]
@@ -113,3 +118,56 @@ def test_correlacao_usa_coleta_id_e_nao_duplica_servico():
     assert len(grupos) == 1
     assert grupos[0]["coleta_id"] == "lote-1"
     assert grupos[0]["servicos_afetados"] == ["a", "b", "c"]
+
+
+def test_disponibilidade_temporal_pondera_tempo_e_respeita_teto_e_gap():
+    agora = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    ms = [
+        med("a", "operacional", 100, "2026-12-22T00:00:00+00:00"),
+        med("a", "fora_do_ar", quando="2026-12-22T00:30:00+00:00"),
+        med("a", "bloqueado", 50, "2026-12-22T01:00:00+00:00"),
+        med("a", "operacional", 100, "2026-12-22T03:00:00+00:00"),
+    ]
+    d = disponibilidade_temporal(ms, agora=agora, janela_dias=1)
+    # 30 min no ar + 30 min fora + teto de 45 min no ar.
+    assert d["tempo_no_ar_s"] == 75 * 60
+    assert d["tempo_fora_s"] == 30 * 60
+    assert d["tempo_inconclusivo_s"] == 45 * 60
+    assert d["disponibilidade"] == round(75 / 105, 6)
+    assert d["cobertura"] == round(105 / 1440, 6)
+    assert d["tempo_nao_observado_s"] == (1440 - 105) * 60
+    assert d["provisorio"] is True
+    assert d["dentro_do_slo"] is None
+    assert d["inconclusivas"] == 1
+
+
+def test_disponibilidade_temporal_cobertura_suficiente_da_veredito():
+    agora = datetime(2026, 12, 22, 2, tzinfo=timezone.utc)
+    ms = [
+        med("a", "operacional", 100, "2026-12-22T00:00:00+00:00"),
+        med("a", "operacional", 100, "2026-12-22T00:30:00+00:00"),
+        med("a", "operacional", 100, "2026-12-22T01:00:00+00:00"),
+        med("a", "operacional", 100, "2026-12-22T01:30:00+00:00"),
+    ]
+    d = disponibilidade_temporal(ms, agora=agora, janela_dias=2 / 24)
+    assert d["disponibilidade"] == 1.0
+    assert d["cobertura"] == 1.0
+    assert d["provisorio"] is False
+    assert d["dentro_do_slo"] is True
+    assert d["error_budget_restante"] == 1.0
+
+
+def test_agregada_temporal_pondera_segundos_nao_media_simples():
+    agora = datetime(2026, 12, 22, 2, tzinfo=timezone.utc)
+    por_servico = {
+        "a": [med("a", "operacional", 100, "2026-12-22T00:00:00+00:00"),
+              med("a", "operacional", 100, "2026-12-22T00:30:00+00:00"),
+              med("a", "operacional", 100, "2026-12-22T01:00:00+00:00"),
+              med("a", "operacional", 100, "2026-12-22T01:30:00+00:00")],
+        "b": [med("b", "fora_do_ar", quando="2026-12-22T01:30:00+00:00")],
+    }
+    d = disponibilidade_temporal_agregada(
+        por_servico, agora=agora, janela_dias=2 / 24)
+    # Média simples seria 50%; por segundos observados é 120/(120+30).
+    assert d["disponibilidade"] == 0.8
+    assert d["servicos_com_tempo_observado"] == 2

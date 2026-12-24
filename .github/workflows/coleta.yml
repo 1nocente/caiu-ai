@@ -20,6 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Histórico completo para rebase seguro se main avançar
+          # durante a sondagem (ex.: push de código do mantenedor).
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -36,5 +40,22 @@ jobs:
             echo "Sem mudança nos dados; nada a commitar."
           else
             git commit -m "coleta: medições $(date -u +%Y-%m-%dT%H:%MZ)"
-            git push
+            # Nunca force-push. Se main avançou durante a coleta,
+            # rebaseia o commit de dados sobre o novo topo e tenta de
+            # novo poucas vezes. Conflito real aborta o rebase e falha
+            # o workflow sem apagar lote nem reescrever histórico.
+            for tentativa in 1 2 3; do
+              if ! git pull --rebase origin main; then
+                git rebase --abort || true
+                echo "Rebase da coleta conflitou; lote não publicado."
+                exit 1
+              fi
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+              echo "Push recusado na tentativa ${tentativa}; nova tentativa após rebase."
+              sleep $((tentativa * 5))
+            done
+            echo "Não foi possível publicar a coleta após 3 tentativas."
+            exit 1
           fi

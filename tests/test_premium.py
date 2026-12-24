@@ -148,13 +148,16 @@ def test_ranking_html_sem_keyerror_e_none_nao_vira_zero():
     assert "50,00%" in html
     assert "premium-status-fora_do_ar" in html
     assert "sem dados" in html
-    assert "error budget: sem dados" in html
-    assert "error budget: 0,0%" in html
+    assert "error budget temporal: sem dados" in html
+    assert "error budget temporal: 0,0%" in html
 
 
 def test_disponibilidade_media_e_gauge_honestos_sem_dados():
     por_servico = {
-        "gov-br": [medicao("gov-br", "2026-12-24T15:00:00+00:00")],
+        "gov-br": [
+            medicao("gov-br", "2026-12-24T14:30:00+00:00"),
+            medicao("gov-br", "2026-12-24T15:00:00+00:00"),
+        ],
         "itau": [
             medicao(
                 "itau",
@@ -170,9 +173,9 @@ def test_disponibilidade_media_e_gauge_honestos_sem_dados():
 
     assert media == 1.0
     assert quantidade == 1
-    assert "Disponibilidade média por amostras conclusivas" in figura.data[0].title.text
+    assert "Disponibilidade temporal agregada (30 dias)" in figura.data[0].title.text
     assert "SLO global" not in figura.data[0].title.text
-    assert figura.layout.annotations[0].text == "sem amostras conclusivas"
+    assert figura.layout.annotations[0].text == "sem tempo conclusivo observado"
 
 
 def test_css_premium_nao_altera_seletores_globais_nem_fonte_externa():
@@ -200,6 +203,7 @@ def test_kpis_e_incidentes_com_status_inconclusivos():
     kpis = premium.kpis_html(ultimas, None, 0)
     incidentes = premium.incidentes_html(medicoes)
 
+    assert "Disponibilidade temporal" in kpis
     assert "sem dados" in kpis
     assert "Bloqueados" in kpis
     assert "Desconhecidos" in kpis
