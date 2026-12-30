@@ -1,7 +1,7 @@
 {
   "arquivo": "medicoes.jsonl",
-  "linhas": 960,
-  "sha256": "a81e5aad3455372e15387179d26e21174f9eef61331cef7c09013d6e3384a913",
-  "atualizado_em": "2026-12-30T16:57:07+00:00",
+  "linhas": 990,
+  "sha256": "5f48e10e10be6fb99f1204e759014390fad10ebcb6770b2db811e213f6252c74",
+  "atualizado_em": "2026-12-30T22:45:13+00:00",
   "retencao_dias": 90
 }
